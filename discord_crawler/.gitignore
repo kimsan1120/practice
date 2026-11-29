@@ -1,0 +1,5 @@
+# 로그인 세션이 들어 있으므로 절대 커밋하지 말 것
+chrome_profile/
+discord_downloads/
+__pycache__/
+*.part
