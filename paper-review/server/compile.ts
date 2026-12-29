@@ -151,7 +151,7 @@ function run(args: string[], container?: string): Promise<{ stdout: Buffer; stde
     child.stderr.on('data', (chunk) => (stderr = (stderr + chunk).slice(-4000)))
     child.on('error', () => {
       clearTimeout(deadline)
-      reject(new CompileError('Docker를 찾을 수 없습니다. Docker Desktop(docker.com)을 설치하고 실행한 뒤 다시 시도해 주세요.'))
+      reject(new CompileError('Docker를 찾을 수 없습니다. Docker Desktop(docker.com)을 설치하고 실행한 뒤 다시 시도해 주세요. 이미 설치했다면 PC를 다시 시작해 보세요.'))
     })
     child.on('close', (code) => {
       clearTimeout(deadline)

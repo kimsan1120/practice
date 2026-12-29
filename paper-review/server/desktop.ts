@@ -15,6 +15,19 @@ export const DESKTOP_PORT = 47318
 export const desktopDataDir = () =>
   process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Paper Review') : path.join(os.homedir(), '.paper-review')
 
+/**
+ * Lets `docker` be found where Docker Desktop installs it, for one user or for all. Its installer does not always put
+ * that folder on the PATH, and programs that were already open do not see the change when it does.
+ */
+export function addDockerToPath() {
+  const { LOCALAPPDATA, ProgramFiles, PATH } = process.env
+  const folders = [
+    LOCALAPPDATA && path.join(LOCALAPPDATA, 'Programs/DockerDesktop/resources/bin'),
+    ProgramFiles && path.join(ProgramFiles, 'Docker/Docker/resources/bin'),
+  ]
+  process.env.PATH = [PATH, ...folders].filter(Boolean).join(path.delimiter)
+}
+
 /** Serves the web page from the files packed into the executable. */
 export const packedFiles: RequestHandler = (req, res, next) => {
   const name = req.path === '/' ? 'index.html' : req.path.slice(1)

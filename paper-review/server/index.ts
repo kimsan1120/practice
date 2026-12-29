@@ -1,13 +1,15 @@
 import path from 'node:path'
 import express, { type NextFunction, type Request, type Response } from 'express'
 import { COLORS, DEFAULT_LABELS, type Labels } from '../shared/types.ts'
-import { DESKTOP_PORT, desktopDataDir, isAlreadyRunning, isDesktop, openBrowser, packedFiles } from './desktop.ts'
+import { addDockerToPath, DESKTOP_PORT, desktopDataDir, isAlreadyRunning, isDesktop, openBrowser, packedFiles } from './desktop.ts'
 import { Store } from './store.ts'
 import { parseFeedback, parseSelection } from './validate.ts'
 import { MAX_ZIP_BYTES, ZipError } from './zip.ts'
 
 // The compile container runs as another user and has to be able to read the sources.
 process.umask(0o022)
+
+if (isDesktop) addDockerToPath()
 
 const root = isDesktop ? '' : path.resolve(import.meta.dirname, '..')
 const store = new Store(process.env.DATA_DIR ?? (isDesktop ? desktopDataDir() : path.join(root, 'data')))
