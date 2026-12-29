@@ -1,0 +1,85 @@
+import path from 'node:path'
+import express, { type NextFunction, type Request, type Response } from 'express'
+import { COLORS, DEFAULT_LABELS, type Labels } from '../shared/types.ts'
+import { Store } from './store.ts'
+import { parseFeedback, parseSelection } from './validate.ts'
+import { MAX_ZIP_BYTES, ZipError } from './zip.ts'
+
+// The compile container runs as another user and has to be able to read the sources.
+process.umask(0o022)
+
+const root = path.resolve(import.meta.dirname, '..')
+const store = new Store(process.env.DATA_DIR ?? path.join(root, 'data'))
+const port = Number(process.env.PORT ?? 3000)
+const host = process.env.HOST ?? '127.0.0.1'
+
+const app = express()
+app.disable('x-powered-by')
+app.use(express.json({ limit: '5mb' }))
+
+app.param('id', (req, res, next, id) => {
+  if (store.get(id)) next()
+  else res.status(404).json({ error: '프로젝트를 찾을 수 없습니다.' })
+})
+
+app.get('/api/projects', (_req, res) => void res.json(store.list()))
+
+app.post('/api/projects', express.raw({ type: 'application/zip', limit: MAX_ZIP_BYTES }), async (req, res) => {
+  if (!Buffer.isBuffer(req.body)) throw new ZipError('ZIP 파일이 아닙니다.')
+  const name = String(req.query.name ?? '').replace(/\.zip$/i, '').trim().slice(0, 200)
+  res.status(201).json(await store.create(name || '제목 없는 프로젝트', req.body))
+})
+
+app.get('/api/projects/:id', (req, res) => void res.json(store.get(req.params.id)))
+
+app.put('/api/projects/:id/labels', (req, res) => {
+  const entries = COLORS.map((color) => {
+    const label = String(req.body?.[color] ?? '').replace(/\s+/g, ' ').trim().slice(0, 100)
+    return [color, label || DEFAULT_LABELS[color]]
+  })
+  store.setLabels(req.params.id, Object.fromEntries(entries) as Labels)
+  res.sendStatus(204)
+})
+
+app.post('/api/projects/:id/compile', (req, res) => void res.status(202).json(store.compile(req.params.id)))
+
+app.use('/api/projects/:id', (req, res, next) => {
+  if (store.get(req.params.id)?.status === 'ready') next()
+  else res.status(409).json({ error: '아직 컴파일되지 않은 프로젝트입니다.' })
+})
+
+app.get('/api/projects/:id/pdf', (req, res) => res.sendFile(store.pdfPath(req.params.id), { dotfiles: 'allow' }))
+
+app.post('/api/projects/:id/locate', (req, res) => {
+  const lines = parseSelection(req.body)
+  if (lines) res.json(store.paper(req.params.id).locate(lines))
+  else res.status(400).json({ error: '선택 영역이 올바르지 않습니다.' })
+})
+
+app.put('/api/projects/:id/feedbacks/:feedbackId', (req, res) => {
+  const feedback = parseFeedback(req.body)
+  if (feedback?.id !== req.params.feedbackId) {
+    res.status(400).json({ error: '피드백 형식이 올바르지 않습니다.' })
+    return
+  }
+  store.saveFeedback(req.params.id, feedback)
+  res.sendStatus(204)
+})
+
+for (const folder of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
+  app.use(`/pdfjs/${folder}`, express.static(path.join(root, 'node_modules/pdfjs-dist', folder)))
+}
+app.use(express.static(path.join(root, 'dist')))
+
+app.use((error: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => {
+  if (error instanceof ZipError) return void res.status(400).json({ error: error.message })
+  if (error.status === 413) return void res.status(413).json({ error: '파일이 너무 큽니다 (최대 200MB).' })
+  if (error.status && error.status < 500) return void res.status(error.status).json({ error: '잘못된 요청입니다.' })
+  console.error(error)
+  res.status(500).json({ error: '서버 오류가 발생했습니다.' })
+})
+
+app.listen(port, host, (error) => {
+  if (error) throw error
+  console.log(`Paper Review: http://${host === '127.0.0.1' ? 'localhost' : host}:${port}`)
+})

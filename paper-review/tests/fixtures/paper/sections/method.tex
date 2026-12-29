@@ -1,0 +1,29 @@
+\section{Method}
+The proposed formulation minimizes the objective $\mathcal{L}(\theta) = \sum_{i=1}^{n} \ell(f_\theta(x_i), y_i)$ over all parameters, where $\ell$ denotes the loss. Each update uses a mini-batch of size $B = 32$ and a learning rate that decays with a cosine schedule.
+\begin{equation}
+  \theta_{t+1} = \theta_t - \eta \nabla \mathcal{L}(\theta_t)
+\end{equation}
+The final sentence of the method section follows the display equation directly.
+
+\subsection{Training Details}
+Paragraph 1 of the training details. The proposed formulation minimizes the objective $\mathcal{L}(\theta) = \sum_{i=1}^{n} \ell(f_\theta(x_i), y_i)$ over all parameters, where $\ell$ denotes the loss. Each update uses a mini-batch of size $B = 32$ and a learning rate that decays with a cosine schedule. Language models have become a standard tool for scientific writing, yet reviewers still exchange comments through annotated files that lose their connection to the source. This disconnect forces authors to search for every sentence by hand, which is slow and error-prone in a multi-file project.
+
+Paragraph 2 of the training details. The proposed formulation minimizes the objective $\mathcal{L}(\theta) = \sum_{i=1}^{n} \ell(f_\theta(x_i), y_i)$ over all parameters, where $\ell$ denotes the loss. Each update uses a mini-batch of size $B = 32$ and a learning rate that decays with a cosine schedule. Language models have become a standard tool for scientific writing, yet reviewers still exchange comments through annotated files that lose their connection to the source. This disconnect forces authors to search for every sentence by hand, which is slow and error-prone in a multi-file project.
+
+Paragraph 3 of the training details. The proposed formulation minimizes the objective $\mathcal{L}(\theta) = \sum_{i=1}^{n} \ell(f_\theta(x_i), y_i)$ over all parameters, where $\ell$ denotes the loss. Each update uses a mini-batch of size $B = 32$ and a learning rate that decays with a cosine schedule. Language models have become a standard tool for scientific writing, yet reviewers still exchange comments through annotated files that lose their connection to the source. This disconnect forces authors to search for every sentence by hand, which is slow and error-prone in a multi-file project.
+
+Paragraph 4 of the training details. The proposed formulation minimizes the objective $\mathcal{L}(\theta) = \sum_{i=1}^{n} \ell(f_\theta(x_i), y_i)$ over all parameters, where $\ell$ denotes the loss. Each update uses a mini-batch of size $B = 32$ and a learning rate that decays with a cosine schedule. Language models have become a standard tool for scientific writing, yet reviewers still exchange comments through annotated files that lose their connection to the source. This disconnect forces authors to search for every sentence by hand, which is slow and error-prone in a multi-file project.
+\begin{figure}[t]
+  \centering
+  \fbox{\rule{0pt}{2cm}\rule{4cm}{0pt}}
+  \caption{An illustrative figure whose caption lives in the method file.}
+\end{figure}
+\begin{table}[t]
+  \centering
+  \begin{tabular}{lcc}
+    Model & Accuracy & Recall \\
+    Baseline & 81.2 & 79.4 \\
+    Ours & 88.7 & 85.1 \\
+  \end{tabular}
+  \caption{Quantitative comparison.}
+\end{table}
