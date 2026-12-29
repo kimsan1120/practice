@@ -1,4 +1,4 @@
-import type { Feedback, Labels, LocateResponse, PrintedLine, Project, ProjectSummary } from '../shared/types.ts'
+import type { Feedback, Legend, LocateResponse, PrintedLine, Project, ProjectSummary } from '../shared/types.ts'
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -39,7 +39,7 @@ export const uploadProject = async (file: File): Promise<Project> =>
     })
   ).json()
 
-export const saveLabels = async (id: string, labels: Labels) => void (await request(`/${id}/labels`, json('PUT', labels)))
+export const deleteProject = async (id: string) => void (await request(`/${id}`, { method: 'DELETE' }))
 
 export const compileProject = async (id: string): Promise<Project> =>
   (await request(`/${id}/compile`, { method: 'POST' })).json()
@@ -47,6 +47,13 @@ export const compileProject = async (id: string): Promise<Project> =>
 export const locate = async (id: string, lines: PrintedLine[]): Promise<LocateResponse> =>
   (await request(`/${id}/locate`, json('POST', lines))).json()
 
-/** `keepalive` lets the request outlive the page, for saves made while the tab is closing. */
+// With `keepalive` a request outlives the page, for saves made while the tab is closing.
+
+export const saveLegend = async (id: string, { labels, colors }: Legend, keepalive = false) =>
+  void (await request(`/${id}/legend`, { ...json('PUT', { labels, colors }), keepalive }))
+
 export const saveFeedback = async (id: string, feedback: Feedback, keepalive = false) =>
   void (await request(`/${id}/feedbacks/${feedback.id}`, { ...json('PUT', feedback), keepalive }))
+
+export const deleteFeedback = async (id: string, feedbackId: string, keepalive = false) =>
+  void (await request(`/${id}/feedbacks/${feedbackId}`, { method: 'DELETE', keepalive }))

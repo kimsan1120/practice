@@ -2,13 +2,16 @@ import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { EventBus, PDFLinkService, PDFViewer, type PDFPageView } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import 'pdfjs-dist/web/pdf_viewer.css'
+import type { PdfLine } from '../shared/feedback.ts'
 import { isHeadingText } from '../shared/text.ts'
 import type { Anchor, Heading, Mark, PageRects, PrintedLine, Rect } from '../shared/types.ts'
+import { findRulers, isLineNumber, lineNumberAt, type Ruler, type TextBox } from './lineNumbers.ts'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
 const PAGE_MARGIN = 56
 const MAX_SCALE = 1.8
+const CLICK_REACH = 12 // pixels between a click and the text it is meant for
 
 export interface Selected {
   page: number
@@ -34,7 +37,10 @@ interface Fragment {
 interface Events {
   /** The user finished dragging over text, or cleared the selection (null). */
   onSelect(selected: Selected | null): void
+  /** The user clicked, without dragging, on a highlight, a section title or other text. */
+  onHighlight(id: string): void
   onHeading(file: string): void
+  onText(line: PrintedLine): void
   /** Pages moved or changed size, so anything placed next to them must be placed again. */
   onLayout(): void
 }
@@ -49,6 +55,7 @@ export class PaperViewer {
   private readonly headings: Heading[]
   private readonly events: Events
   private readonly container: HTMLDivElement
+  private readonly rulers = new Map<number, Promise<Ruler[]>>()
   private dragging = false
 
   constructor(container: HTMLDivElement, headings: Heading[], events: Events) {
@@ -89,14 +96,7 @@ export class PaperViewer {
       },
       { signal },
     )
-    container.addEventListener(
-      'click',
-      (event) => {
-        const file = (event.target as HTMLElement).closest<HTMLElement>('[data-heading]')?.dataset.heading
-        if (file && getSelection()?.isCollapsed !== false) events.onHeading(file)
-      },
-      { signal },
-    )
+    container.addEventListener('click', (event) => void this.click(event), { signal })
   }
 
   async load(url: string): Promise<void> {
@@ -127,6 +127,74 @@ export class PaperViewer {
   scrollTo({ areas }: Anchor) {
     const box = this.place(areas[0].page, areas[0].rects[0])
     if (box) this.container.scrollTo({ top: box.top - this.container.clientHeight / 3, behavior: 'smooth' })
+  }
+
+  /** The first and last printed line of an area, with their line numbers if the paper has them. */
+  async pdfLines({ areas }: Anchor): Promise<[PdfLine, PdfLine]> {
+    const last = areas.at(-1)!
+    const line = async (page: number, rect: Rect) => ({ page, number: lineNumberAt(await this.rulersOf(page), rect) })
+    return Promise.all([line(areas[0].page, areas[0].rects[0]), line(last.page, last.rects.at(-1)!)])
+  }
+
+  private async click(event: MouseEvent) {
+    const target = event.target as HTMLElement
+    const page = Number(target.closest<HTMLElement>('.page')?.dataset.pageNumber)
+    const view = page && this.view(page)
+    if (!view || getSelection()?.isCollapsed === false) return
+    const id = this.highlightAt(view, page, event)
+    if (id) return this.events.onHighlight(id)
+    const file = target.closest<HTMLElement>('[data-heading]')?.dataset.heading
+    if (file) return this.events.onHeading(file)
+    const line = this.textNear(view, page, event)
+    if (line && !isLineNumber(await this.rulersOf(page), { text: line.text, rect: line.rects[0] })) this.events.onText(line)
+  }
+
+  /** The highlight under the pointer; the shortest one where several overlap. */
+  private highlightAt(view: PDFPageView, page: number, { clientX, clientY }: MouseEvent): string | undefined {
+    const [x, y] = this.toPoints(view, new DOMRect(clientX, clientY))
+    const length = ({ areas }: Highlight) => areas.flatMap(({ rects }) => rects).reduce((sum, rect) => sum + rect[2], 0)
+    return this.highlights
+      .filter(({ areas }) =>
+        areas.some(
+          (area) =>
+            area.page === page &&
+            area.rects.some(([left, top, width, height]) => x >= left && x <= left + width && y >= top && y <= top + height),
+        ),
+      )
+      .sort((a, b) => length(a) - length(b))[0]?.id
+  }
+
+  private textNear(view: PDFPageView, page: number, { clientX, clientY }: MouseEvent): PrintedLine | null {
+    const nodes = view.textLayer ? textNodes(view.textLayer.div).filter((node) => node.data.trim()) : []
+    let nearest: { distance: number; node: Text; box: DOMRect } | null = null
+    for (const node of nodes) {
+      const box = node.parentElement!.getBoundingClientRect()
+      const dx = Math.max(box.left - clientX, clientX - box.right, 0)
+      const dy = Math.max(box.top - clientY, clientY - box.bottom, 0)
+      const distance = Math.hypot(dx, dy)
+      if (distance <= CLICK_REACH && (!nearest || distance < nearest.distance)) nearest = { distance, node, box }
+    }
+    return nearest && { page, text: nearest.node.data, rects: [this.toPoints(view, nearest.box)] }
+  }
+
+  private rulersOf(page: number): Promise<Ruler[]> {
+    let rulers = this.rulers.get(page)
+    if (!rulers) {
+      rulers = this.textBoxes(page).then(findRulers)
+      this.rulers.set(page, rulers)
+    }
+    return rulers
+  }
+
+  private async textBoxes(pageNumber: number): Promise<TextBox[]> {
+    const page = await this.document!.getPage(pageNumber)
+    const [x0, , , y1] = page.view
+    const { items } = await page.getTextContent()
+    return items.flatMap((item) => {
+      if (!('str' in item) || !item.str.trim()) return []
+      const [, , , , x, baseline] = item.transform as number[]
+      return [{ text: item.str, rect: [x - x0, y1 - baseline - item.height, item.width, item.height] as Rect }]
+    })
   }
 
   /** Where a page area currently is, in the container's scroll coordinates. */
@@ -190,15 +258,25 @@ export class PaperViewer {
     view.div.querySelector(':scope > .highlights')?.remove()
     const layer = document.createElement('div')
     layer.className = 'highlights'
-    for (const { mark, areas, state } of this.highlights) {
-      for (const rect of areas.filter((area) => area.page === page).flatMap((area) => area.rects)) {
-        const [left, top, width, height] = this.toFractions(view, rect).map((value) => `${value * 100}%`)
-        const element = document.createElement('div')
-        Object.assign(element.style, { left, top, width, height })
-        element.dataset.mark = mark ?? 'none'
-        element.dataset.state = state
-        layer.append(element)
+    // The active one is drawn last, so that its outline stays whole where highlights touch.
+    const ordered = [...this.highlights].sort((a, b) => Number(a.state === 'active') - Number(b.state === 'active'))
+    for (const { mark, areas, state } of ordered) {
+      const boxes = areas
+        .filter((area) => area.page === page)
+        .flatMap((area) => area.rects)
+        .map((rect) => {
+          const [left, top, width, height] = this.toFractions(view, rect).map((value) => `${value * 100}%`)
+          const element = document.createElement('div')
+          Object.assign(element.style, { left, top, width, height })
+          element.dataset.mark = mark ?? 'none'
+          element.dataset.state = state
+          return element
+        })
+      // Outlines go below all the boxes of a highlight, so that together they get a single one.
+      if (state === 'active') {
+        for (const box of boxes) layer.append(Object.assign(box.cloneNode() as HTMLElement, { className: 'outline' }))
       }
+      layer.append(...boxes)
     }
     if (layer.childElementCount) view.div.append(layer)
   }
@@ -248,6 +326,9 @@ export class PaperViewer {
       }
     }
     const pages = new Set(fragments.map((fragment) => fragment.page))
+    // Line numbers in the margin get selected along with the text between them.
+    const rulers = new Map(await Promise.all([...pages].map(async (page) => [page, await this.rulersOf(page)] as const)))
+    fragments = fragments.filter((fragment) => !isLineNumber(rulers.get(fragment.page)!, fragment))
     if (pages.size > 1) fragments = await this.withoutRunningText(fragments, [...pages])
     return group(fragments, offset)
   }

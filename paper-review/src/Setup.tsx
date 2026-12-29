@@ -1,23 +1,26 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
-import { COLORS, DEFAULT_LABELS, isBusy, type Color, type Labels, type Project, type ProjectSummary } from '../shared/types.ts'
-import { compileProject, listProjects, saveLabels, uploadProject } from './api.ts'
+import { recolor } from '../shared/feedback.ts'
+import {
+  COLORS, DEFAULT_COLORS, DEFAULT_LABELS, isBusy, PALETTE, type Color, type Legend, type Project, type ProjectSummary,
+} from '../shared/types.ts'
+import { compileProject, deleteProject, listProjects, saveLegend, uploadProject } from './api.ts'
+import { ConfirmButton } from './ConfirmButton.tsx'
+import { colorVariables, Palette } from './Legend.tsx'
 
-const COLOR_NAMES: Record<Color, string> = {
-  yellow: '노란색',
-  blue: '파란색',
-  green: '초록색',
-  red: '빨간색',
-  purple: '보라색',
-}
+const colorName = (value: string) => PALETTE.find((choice) => choice.value === value)!.name
 
 interface Props {
   project: Project | null
   notice: string
-  onChange: (project: Project) => void
+  onChange: (project: Project | null) => void
 }
 
 export function Setup({ project, notice, onChange }: Props) {
-  const [labels, setLabels] = useState<Labels>(project?.labels ?? DEFAULT_LABELS)
+  const [legend, setLegend] = useState<Legend>({
+    labels: project?.labels ?? DEFAULT_LABELS,
+    colors: project?.colors ?? DEFAULT_COLORS,
+  })
+  const [recoloring, setRecoloring] = useState<Color | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [dragging, setDragging] = useState(false)
@@ -26,15 +29,21 @@ export function Setup({ project, notice, onChange }: Props) {
   const compiling = isBusy(project?.status)
 
   useEffect(() => {
-    if (!project) listProjects().then(setSaved, () => {})
+    listProjects().then(setSaved, () => {})
   }, [project])
 
-  // Labels are saved as they are typed.
+  // Names and colours are saved as they change.
+  const edited = useRef(false)
   useEffect(() => {
-    if (!project || compiling || labels === project.labels) return
-    const timer = setTimeout(() => saveLabels(project.id, labels).catch((e: Error) => setError(e.message)), 300)
+    if (!project || compiling || !edited.current) return
+    const timer = setTimeout(() => saveLegend(project.id, legend).catch((e: Error) => setError(e.message)), 300)
     return () => clearTimeout(timer)
-  }, [labels, project, compiling])
+  }, [legend, project, compiling])
+
+  const change = (part: Partial<Legend>) => {
+    edited.current = true
+    setLegend({ ...legend, ...part })
+  }
 
   const attempt = async (action: () => Promise<Project>) => {
     setBusy(true)
@@ -56,16 +65,27 @@ export function Setup({ project, notice, onChange }: Props) {
     }
     void attempt(async () => {
       const created = await uploadProject(file)
-      await saveLabels(created.id, labels)
-      return { ...created, labels }
+      await saveLegend(created.id, legend)
+      return { ...created, ...legend }
     })
   }
 
   const compile = () =>
     void attempt(async () => {
-      await saveLabels(project!.id, labels)
-      return { ...(await compileProject(project!.id)), labels }
+      await saveLegend(project!.id, legend)
+      return { ...(await compileProject(project!.id)), ...legend }
     })
+
+  const remove = async (id: string) => {
+    setError('')
+    try {
+      await deleteProject(id)
+      setSaved((all) => all.filter((item) => item.id !== id))
+      if (id === project?.id) onChange(null)
+    } catch (reason) {
+      setError((reason as Error).message)
+    }
+  }
 
   const onDrop = (event: DragEvent) => {
     event.preventDefault()
@@ -78,6 +98,7 @@ export function Setup({ project, notice, onChange }: Props) {
   return (
     <main
       className="setup"
+      style={colorVariables(legend.colors)}
       onDragOver={(event) => {
         event.preventDefault()
         setDragging(true)
@@ -120,16 +141,34 @@ export function Setup({ project, notice, onChange }: Props) {
       <fieldset className="labels" disabled={busy || compiling}>
         <legend>색상별 피드백 유형</legend>
         {COLORS.map((color) => (
-          <label key={color}>
-            <span className="swatch" data-mark={color} />
-            <span className="color-name">{COLOR_NAMES[color]}</span>
+          <div className="label" key={color}>
+            <button
+              type="button"
+              className="pick-color"
+              title="색상 바꾸기"
+              aria-expanded={recoloring === color}
+              onClick={() => setRecoloring(recoloring === color ? null : color)}
+            >
+              <span className="swatch" data-mark={color} />
+              {colorName(legend.colors[color])}
+            </button>
             <input
-              value={labels[color]}
+              value={legend.labels[color]}
               placeholder={DEFAULT_LABELS[color]}
               maxLength={100}
-              onChange={(event) => setLabels({ ...labels, [color]: event.target.value })}
+              aria-label={`${colorName(legend.colors[color])}의 의미`}
+              onChange={(event) => change({ labels: { ...legend.labels, [color]: event.target.value } })}
             />
-          </label>
+            {recoloring === color && (
+              <Palette
+                value={legend.colors[color]}
+                onPick={(value) => {
+                  change({ colors: recolor(legend.colors, color, value) })
+                  setRecoloring(null)
+                }}
+              />
+            )}
+          </div>
         ))}
       </fieldset>
 
@@ -141,16 +180,26 @@ export function Setup({ project, notice, onChange }: Props) {
       )}
       {message && <pre className="error" role="alert">{message}</pre>}
 
-      {!project && saved.length > 0 && (
+      {saved.length > 0 && (
         <section className="saved">
           <h2>저장된 프로젝트</h2>
           {saved.map((item) => (
-            <a key={item.id} href={`#/${item.id}`}>
-              <span>{item.name}</span>
-              <small>
-                피드백 {item.feedbackCount}개 · {new Date(item.updatedAt).toLocaleDateString('ko-KR')}
-              </small>
-            </a>
+            <div className="saved-project" key={item.id}>
+              <a href={`#/${item.id}`} aria-current={item.id === project?.id}>
+                <span>{item.name}</span>
+                <small>
+                  피드백 {item.feedbackCount}개 · {new Date(item.updatedAt).toLocaleDateString('ko-KR')}
+                </small>
+              </a>
+              <ConfirmButton
+                question="정말 삭제할까요?"
+                label={`${item.name} 삭제`}
+                disabled={isBusy(item.id === project?.id ? project.status : item.status)}
+                onConfirm={() => void remove(item.id)}
+              >
+                삭제
+              </ConfirmButton>
+            </div>
           ))}
         </section>
       )}

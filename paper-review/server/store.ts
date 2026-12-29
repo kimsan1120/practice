@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import {
-  DEFAULT_LABELS, isBusy, type Feedback, type Labels, type Project, type ProjectSummary,
+  DEFAULT_COLORS, DEFAULT_LABELS, isBusy, type Feedback, type Legend, type Project, type ProjectSummary,
 } from '../shared/types.ts'
 import { COMPILE_ROOT, CompileError, compile, detectEngine, findMainFile, prepareImage } from './compile.ts'
 import { Paper } from './paper.ts'
@@ -31,6 +31,7 @@ export class Store {
     const file = path.join(this.dir(id), 'project.json')
     if (!fs.existsSync(file)) return null
     const project = JSON.parse(fs.readFileSync(file, 'utf8')) as StoredProject
+    project.colors ??= DEFAULT_COLORS // projects from before colours could be changed
     if (isBusy(project.status) && !this.compiling.has(id)) {
       project.status = 'failed'
       project.error = '컴파일 도중 서버가 종료되었습니다. 다시 Compile해 주세요.'
@@ -59,7 +60,8 @@ export class Store {
       if (!mainFile) throw new ZipError('ZIP에서 \\documentclass가 있는 TEX 파일을 찾지 못했습니다.')
       const project: StoredProject = {
         id, name, mainFile,
-        updatedAt: '', status: 'uploaded', error: null, labels: DEFAULT_LABELS, files: [], headings: [], feedbacks: [],
+        updatedAt: '', status: 'uploaded', error: null, labels: DEFAULT_LABELS, colors: DEFAULT_COLORS,
+        files: [], headings: [], feedbacks: [],
       }
       this.write(project)
       return project
@@ -69,8 +71,16 @@ export class Store {
     }
   }
 
-  setLabels(id: string, labels: Labels) {
-    this.update(id, (project) => void (project.labels = labels))
+  /** Removes the project with its sources, PDF and feedback. Returns false while it is being compiled. */
+  delete(id: string): boolean {
+    if (this.compiling.has(id)) return false
+    if (this.lastPaper?.id === id) this.lastPaper = null
+    if (this.get(id)) fs.rmSync(this.dir(id), { recursive: true, force: true, maxRetries: 3 })
+    return true
+  }
+
+  setLegend(id: string, { labels, colors }: Legend) {
+    this.update(id, (project) => void Object.assign(project, { labels, colors }))
   }
 
   saveFeedback(id: string, feedback: Feedback) {
@@ -78,6 +88,10 @@ export class Store {
       const at = feedbacks.findIndex((f) => f.id === feedback.id)
       feedbacks.splice(at < 0 ? feedbacks.length : at, 1, feedback)
     })
+  }
+
+  deleteFeedback(id: string, feedbackId: string) {
+    this.update(id, (project) => void (project.feedbacks = project.feedbacks.filter((f) => f.id !== feedbackId)))
   }
 
   /** Starts compiling in the background; the project's status reports the outcome. */

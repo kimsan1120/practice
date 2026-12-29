@@ -61,6 +61,6 @@ export function App() {
   }, [id, project, open])
 
   if (id && project?.id !== id) return <p className="splash">{error || '작업을 불러오는 중…'}</p>
-  if (project?.status === 'ready') return <Review key={project.id} project={project} onNewProject={() => open(null)} />
+  if (project?.status === 'ready') return <Review key={project.id} project={project} onLeave={() => open(null)} />
   return <Setup key={project?.id ?? 'new'} project={project} notice={error} onChange={open} />
 }

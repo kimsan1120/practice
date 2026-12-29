@@ -1,9 +1,8 @@
 import path from 'node:path'
 import express, { type NextFunction, type Request, type Response } from 'express'
-import { COLORS, DEFAULT_LABELS, type Labels } from '../shared/types.ts'
 import { addDockerToPath, DESKTOP_PORT, desktopDataDir, isAlreadyRunning, isDesktop, openBrowser, packedFiles } from './desktop.ts'
 import { Store } from './store.ts'
-import { parseFeedback, parseSelection } from './validate.ts'
+import { parseFeedback, parseLegend, parseSelection } from './validate.ts'
 import { MAX_ZIP_BYTES, ZipError } from './zip.ts'
 
 // The compile container runs as another user and has to be able to read the sources.
@@ -36,12 +35,13 @@ app.post('/api/projects', express.raw({ type: 'application/zip', limit: MAX_ZIP_
 
 app.get('/api/projects/:id', (req, res) => void res.json(store.get(req.params.id)))
 
-app.put('/api/projects/:id/labels', (req, res) => {
-  const entries = COLORS.map((color) => {
-    const label = String(req.body?.[color] ?? '').replace(/\s+/g, ' ').trim().slice(0, 100)
-    return [color, label || DEFAULT_LABELS[color]]
-  })
-  store.setLabels(req.params.id, Object.fromEntries(entries) as Labels)
+app.delete('/api/projects/:id', (req, res) => {
+  if (store.delete(req.params.id)) res.sendStatus(204)
+  else res.status(409).json({ error: '컴파일이 끝난 뒤에 삭제할 수 있습니다.' })
+})
+
+app.put('/api/projects/:id/legend', (req, res) => {
+  store.setLegend(req.params.id, parseLegend(req.body))
   res.sendStatus(204)
 })
 
@@ -67,6 +67,11 @@ app.put('/api/projects/:id/feedbacks/:feedbackId', (req, res) => {
     return
   }
   store.saveFeedback(req.params.id, feedback)
+  res.sendStatus(204)
+})
+
+app.delete('/api/projects/:id/feedbacks/:feedbackId', (req, res) => {
+  store.deleteFeedback(req.params.id, req.params.feedbackId)
   res.sendStatus(204)
 })
 

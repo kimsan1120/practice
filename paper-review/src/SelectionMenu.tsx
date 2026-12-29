@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { COLORS, STRIKE_LABEL, type Labels, type Mark, type PageRects, type Rect } from '../shared/types.ts'
+import { markLabel } from '../shared/feedback.ts'
+import { COLORS, type Labels, type Mark, type PageRects, type Rect } from '../shared/types.ts'
 
 const GAP = 8
 
@@ -40,7 +41,7 @@ export function SelectionMenu(props: Props) {
     setPosition((old) => (Math.abs(old.left - left) + Math.abs(old.top - top) < 1 ? old : { left, top }))
   })
 
-  const label = (value: Mark) => (value === 'strike' ? STRIKE_LABEL : labels[value])
+  const label = (value: Mark) => markLabel(value, labels)
 
   return (
     <div

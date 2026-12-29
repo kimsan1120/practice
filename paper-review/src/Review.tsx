@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { exportMarkdown, feedbacksOf } from '../shared/feedback.ts'
-import { COLORS, STRIKE_LABEL, type Feedback, type LocateResponse, type Mark, type Project } from '../shared/types.ts'
-import { locate, pdfUrl } from './api.ts'
+import type { Feedback, Legend, LocateResponse, Mark, PrintedLine, Project } from '../shared/types.ts'
+import { deleteFeedback, locate, pdfUrl, saveFeedback, saveLegend } from './api.ts'
 import { TYPING_PAUSE, useAutosave, type SaveState } from './autosave.ts'
 import { FeedbackPanel } from './FeedbackPanel.tsx'
+import { colorVariables, LegendBar } from './Legend.tsx'
 import { SelectionMenu } from './SelectionMenu.tsx'
 import { PaperViewer, type Highlight, type Selected } from './viewer.ts'
 
 const SAVE_TEXT: Record<SaveState, string> = { saved: '저장됨', saving: '저장 중…', error: '저장 실패 · 다시 시도 중' }
-const MARKS: Mark[] = [...COLORS, 'strike']
 
 const newId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -23,11 +23,13 @@ interface Draft {
 
 interface Props {
   project: Project
-  onNewProject: () => void
+  onLeave: () => void
 }
 
-export function Review({ project, onNewProject }: Props) {
-  const { id: projectId, labels, files } = project
+export function Review({ project, onLeave }: Props) {
+  const { id: projectId, files } = project
+  const [legend, setLegend] = useState<Legend>({ labels: project.labels, colors: project.colors })
+  const { labels } = legend
   const [feedbacks, setFeedbacks] = useState(project.feedbacks)
   const [activeFile, setActiveFile] = useState(
     () => files.find((f) => feedbacksOf(f.path, feedbacks).length)?.path ?? files.find((f) => f.printed)?.path ?? '',
@@ -36,9 +38,10 @@ export function Review({ project, onNewProject }: Props) {
   const [draft, setDraft] = useState<Draft | null>(null)
   /** Feedback whose highlight is being given a new range. */
   const [retargetId, setRetargetId] = useState('')
+  const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [, relayout] = useState(0)
-  const { saveState, save } = useAutosave(projectId)
+  const { saveState, save } = useAutosave()
 
   const container = useRef<HTMLDivElement>(null)
   const viewer = useRef<PaperViewer | null>(null)
@@ -67,17 +70,37 @@ export function Review({ project, onNewProject }: Props) {
     // A plain click drops a bare selection, but not one that already has a colour waiting to be confirmed.
     else setDraft((current) => (current?.mark && !retarget ? current : null))
   }
-  const select = useRef(onSelect)
-  useLayoutEffect(() => void (select.current = onSelect))
+
+  /** Clicking a highlight brings up its feedback, and clicking other text the file it is written in. */
+  const onHighlight = (id: string) => {
+    const feedback = feedbacks.find((f) => f.id === id)
+    if (!feedback || draft || retarget) return
+    setActiveFile(feedback.source.file)
+    setActiveId(id)
+  }
+  const onText = (line: PrintedLine) => {
+    if (draft || retarget) return
+    locate(projectId, [line]).then(
+      ({ source }) => source.file !== activeFile && showFile(source.file),
+      () => {}, // nothing was asked for that could fail visibly
+    )
+  }
+  const events = useRef({ onSelect, onHighlight, onText })
+  useLayoutEffect(() => void (events.current = { onSelect, onHighlight, onText }))
 
   useEffect(() => {
     const paper = new PaperViewer(container.current!, project.headings, {
-      onSelect: (selected) => select.current(selected),
+      onSelect: (selected) => events.current.onSelect(selected),
+      onHighlight: (id) => events.current.onHighlight(id),
       onHeading: showFile,
+      onText: (line) => events.current.onText(line),
       onLayout: () => relayout((n) => n + 1),
     })
     viewer.current = paper
-    paper.load(pdfUrl(projectId)).catch(() => setLoadError('PDF를 불러오지 못했습니다. 페이지를 새로고침해 주세요.'))
+    paper.load(pdfUrl(projectId)).then(
+      () => setLoaded(true),
+      () => setLoadError('PDF를 불러오지 못했습니다. 페이지를 새로고침해 주세요.'),
+    )
     return () => paper.destroy()
   }, [projectId, project.headings, showFile])
 
@@ -112,7 +135,7 @@ export function Review({ project, onNewProject }: Props) {
     setFeedbacks((all) =>
       all.some((f) => f.id === feedback.id) ? all.map((f) => (f.id === feedback.id ? feedback : f)) : [...all, feedback],
     )
-    save(feedback, delay)
+    save(feedback.id, (keepalive) => saveFeedback(projectId, feedback, keepalive), delay)
   }
 
   const chooseMark = (mark: Mark) => {
@@ -132,8 +155,23 @@ export function Review({ project, onNewProject }: Props) {
     cancelDraft()
   }
 
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([exportMarkdown(files, feedbacks, labels)], { type: 'text/markdown' }))
+  const remove = ({ id }: Feedback) => {
+    setFeedbacks((all) => all.filter((f) => f.id !== id))
+    if (id === retargetId) setRetargetId('')
+    save(id, (keepalive) => deleteFeedback(projectId, id, keepalive))
+  }
+
+  const changeLegend = (next: Legend) => {
+    setLegend(next)
+    save('legend', (keepalive) => saveLegend(projectId, next, keepalive), TYPING_PAUSE)
+  }
+
+  const download = async () => {
+    const pdfLines = new Map(
+      await Promise.all(feedbacks.map(async (f) => [f.id, await viewer.current!.pdfLines(f.anchor)] as const)),
+    )
+    const markdown = exportMarkdown(files, feedbacks, labels, pdfLines)
+    const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown' }))
     const link = Object.assign(document.createElement('a'), { href: url, download: 'feedback.md' })
     link.click()
     URL.revokeObjectURL(url)
@@ -145,12 +183,12 @@ export function Review({ project, onNewProject }: Props) {
   )
 
   return (
-    <div className="review">
+    <div className="review" style={colorVariables(legend.colors)}>
       <header>
         <h1>{project.name}</h1>
         <span className="save-state" data-state={saveState} role="status">{SAVE_TEXT[saveState]}</span>
-        <button onClick={onNewProject}>새 프로젝트</button>
-        <button className="primary" disabled={!feedbacks.length} onClick={download}>Export Feedback</button>
+        <button onClick={onLeave}>프로젝트 목록</button>
+        <button className="primary" disabled={!feedbacks.length || !loaded} onClick={() => void download()}>Export Feedback</button>
       </header>
 
       <FeedbackPanel
@@ -176,45 +214,38 @@ export function Review({ project, onNewProject }: Props) {
           setRetargetId(feedback.id === retargetId ? '' : feedback.id)
           viewer.current?.scrollTo(feedback.anchor)
         }}
+        onDelete={remove}
       />
 
       <section className="paper" aria-label="논문 PDF">
-        <div className="pages-frame">
-          <div className="pages" ref={container}>
-            <div className="pdfViewer" />
-            {draft && (
-              <SelectionMenu
-                place={(page, rect) => viewer.current?.place(page, rect) ?? null}
-                container={container}
-                areas={draft.selected.lines}
-                mark={draft.mark}
-                labels={labels}
-                fixedMark={!!retarget}
-                ready={!!draft.mark && !!draft.located}
-                error={draft.error}
-                onMark={chooseMark}
-                onCancel={cancelDraft}
-                onConfirm={confirm}
-              />
-            )}
-          </div>
-          {loadError && <p className="load-error" role="alert">{loadError}</p>}
-          {retarget && !draft && (
-            <div className="retarget-hint" role="status">
-              새 범위를 드래그하세요
-              <button onClick={() => setRetargetId('')}>취소</button>
-            </div>
+        <div className="pages" ref={container}>
+          <div className="pdfViewer" />
+          {draft && (
+            <SelectionMenu
+              place={(page, rect) => viewer.current?.place(page, rect) ?? null}
+              container={container}
+              areas={draft.selected.lines}
+              mark={draft.mark}
+              labels={labels}
+              fixedMark={!!retarget}
+              ready={!!draft.mark && !!draft.located}
+              error={draft.error}
+              onMark={chooseMark}
+              onCancel={cancelDraft}
+              onConfirm={confirm}
+            />
           )}
         </div>
-        <ul className="legend" aria-label="색상별 피드백 유형">
-          {MARKS.map((mark) => (
-            <li key={mark}>
-              <span className="swatch" data-mark={mark} />
-              {mark === 'strike' ? STRIKE_LABEL : labels[mark]}
-            </li>
-          ))}
-        </ul>
+        {loadError && <p className="load-error" role="alert">{loadError}</p>}
+        {retarget && !draft && (
+          <div className="retarget-hint" role="status">
+            새 범위를 드래그하세요
+            <button onClick={() => setRetargetId('')}>취소</button>
+          </div>
+        )}
       </section>
+
+      <LegendBar legend={legend} onChange={changeLegend} />
     </div>
   )
 }

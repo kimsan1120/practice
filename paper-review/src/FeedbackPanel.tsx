@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
-import { displayName, feedbacksOf, markLabel } from '../shared/feedback.ts'
+import { displayName, feedbacksOf, lineRange, markLabel } from '../shared/feedback.ts'
 import type { Feedback, Labels, TexFile } from '../shared/types.ts'
+import { ConfirmButton } from './ConfirmButton.tsx'
 
 interface Props {
   files: TexFile[]
@@ -14,6 +15,7 @@ interface Props {
   onComment: (feedback: Feedback, comment: string) => void
   onDeleteHighlight: (feedback: Feedback) => void
   onRetarget: (feedback: Feedback) => void
+  onDelete: (feedback: Feedback) => void
 }
 
 export function FeedbackPanel({ files, feedbacks, labels, activeFile, activeId, ...actions }: Props) {
@@ -38,7 +40,7 @@ export function FeedbackPanel({ files, feedbacks, labels, activeFile, activeId, 
             key={feedback.id}
             feedback={feedback}
             number={i + 1}
-            type={markLabel(feedback, labels)}
+            type={markLabel(feedback.mark, labels)}
             active={feedback.id === activeId}
             retargeting={feedback.id === actions.retargetId}
             {...actions}
@@ -50,7 +52,7 @@ export function FeedbackPanel({ files, feedbacks, labels, activeFile, activeId, 
   )
 }
 
-interface CardProps extends Pick<Props, 'onOpen' | 'onComment' | 'onDeleteHighlight' | 'onRetarget'> {
+interface CardProps extends Pick<Props, 'onOpen' | 'onComment' | 'onDeleteHighlight' | 'onRetarget' | 'onDelete'> {
   feedback: Feedback
   number: number
   type: string
@@ -82,9 +84,7 @@ function Card({ feedback, number, type, active, retargeting, ...actions }: CardP
             {type}
           </span>
         )}
-        <small title={source.file}>
-          {source.lineStart === source.lineEnd ? `${source.lineStart}행` : `${source.lineStart}–${source.lineEnd}행`}
-        </small>
+        <small title={source.file}>{lineRange(source)}</small>
       </header>
       <blockquote>
         <span data-mark={highlightDeleted ? undefined : mark}>{text}</span>
@@ -99,14 +99,17 @@ function Card({ feedback, number, type, active, retargeting, ...actions }: CardP
           onChange={(event) => actions.onComment(feedback, event.target.value)}
         />
       </div>
-      {!highlightDeleted && (
-        <footer onClick={(event) => event.stopPropagation()}>
-          <button aria-pressed={retargeting} onClick={() => actions.onRetarget(feedback)}>
-            {retargeting ? '범위 지정 취소' : '범위 다시 지정'}
-          </button>
-          <button onClick={() => actions.onDeleteHighlight(feedback)}>하이라이트 삭제</button>
-        </footer>
-      )}
+      <footer onClick={(event) => event.stopPropagation()}>
+        {!highlightDeleted && (
+          <>
+            <button aria-pressed={retargeting} onClick={() => actions.onRetarget(feedback)}>
+              {retargeting ? '범위 지정 취소' : '범위 다시 지정'}
+            </button>
+            <button onClick={() => actions.onDeleteHighlight(feedback)}>하이라이트 삭제</button>
+          </>
+        )}
+        <ConfirmButton question="정말 삭제할까요?" onConfirm={() => actions.onDelete(feedback)}>피드백 삭제</ConfirmButton>
+      </footer>
     </article>
   )
 }
