@@ -57,7 +57,10 @@ export interface Heading {
   rect: Rect
 }
 
-export type Status = 'uploaded' | 'compiling' | 'failed' | 'ready'
+/** `downloading`: the first compile is waiting for the LaTeX environment to arrive. */
+export type Status = 'uploaded' | 'downloading' | 'compiling' | 'failed' | 'ready'
+
+export const isBusy = (status?: Status) => status === 'downloading' || status === 'compiling'
 
 export interface Project {
   id: string

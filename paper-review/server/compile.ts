@@ -56,6 +56,19 @@ export interface CompileOutput {
   synctex: Buffer
 }
 
+/** Downloads TeX Live the first time it is needed. `onDownload` is called when that starts, as it takes minutes. */
+export async function prepareImage(onDownload: () => void): Promise<void> {
+  const inspected = await run(['image', 'inspect', '--format', 'ok', TEX_IMAGE])
+  if (inspected.code === 0) return
+  if (!/No such image/i.test(inspected.stderr)) throw dockerError(inspected.stderr)
+  onDownload()
+  const pulled = await run(['pull', '--quiet', TEX_IMAGE])
+  if (pulled.code !== 0) throw new CompileError(`LaTeX 환경을 내려받지 못했습니다.\n${pulled.stderr.trim()}`)
+}
+
+const dockerError = (stderr: string) =>
+  new CompileError(`Docker를 실행할 수 없습니다. Docker가 켜져 있는지 확인해 주세요.\n${stderr.trim()}`)
+
 /** Compiles a project folder. Retries with XeLaTeX when the chosen engine turns out not to support the document. */
 export async function compile(sourceDir: string, mainFile: string, engine: Engine): Promise<CompileOutput> {
   let output = await runLatex(sourceDir, mainFile, engine)
@@ -114,22 +127,19 @@ async function runLatex(sourceDir: string, mainFile: string, engine: Engine): Pr
   if (code === 124 || code === 137) {
     throw new CompileError(`컴파일이 제한(시간 ${TIMEOUT_SECONDS}초, 메모리 3GB)을 넘어 중단되었습니다.`)
   }
-  if (code !== 0) {
-    throw new CompileError(
-      /No such image|Unable to find image/i.test(stderr)
-        ? `TeX Live 이미지(${TEX_IMAGE})가 없습니다. 터미널에서 "npm run setup"을 실행한 뒤 다시 시도해 주세요.`
-        : `Docker를 실행할 수 없습니다. Docker가 켜져 있는지 확인해 주세요.\n${stderr.trim()}`,
-    )
-  }
+  if (code !== 0) throw dockerError(stderr)
   return readTar(stdout)
 }
 
-function run(args: string[], name: string): Promise<{ stdout: Buffer; stderr: string; code: number | null }> {
+/** Runs a docker command. `container` names the one it starts, which is then stopped if it does not come back. */
+function run(args: string[], container?: string): Promise<{ stdout: Buffer; stderr: string; code: number | null }> {
   return new Promise((resolve, reject) => {
-    const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] })
-    const kill = () => spawn('docker', ['kill', name], { stdio: 'ignore' }).on('error', () => {})
-    // The script stops LaTeX itself; this only covers a container that does not come back.
-    const deadline = setTimeout(kill, (TIMEOUT_SECONDS + 60) * 1000)
+    const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const kill = () => {
+      if (container) spawn('docker', ['kill', container], { stdio: 'ignore', windowsHide: true }).on('error', () => {})
+    }
+    // The script stops LaTeX itself; this only covers a container that hangs.
+    const deadline = container ? setTimeout(kill, (TIMEOUT_SECONDS + 60) * 1000) : undefined
     const chunks: Buffer[] = []
     let size = 0
     let stderr = ''
@@ -141,7 +151,7 @@ function run(args: string[], name: string): Promise<{ stdout: Buffer; stderr: st
     child.stderr.on('data', (chunk) => (stderr = (stderr + chunk).slice(-4000)))
     child.on('error', () => {
       clearTimeout(deadline)
-      reject(new CompileError('Docker를 찾을 수 없습니다. Docker를 설치하고 실행한 뒤 다시 시도해 주세요.'))
+      reject(new CompileError('Docker를 찾을 수 없습니다. Docker Desktop(docker.com)을 설치하고 실행한 뒤 다시 시도해 주세요.'))
     })
     child.on('close', (code) => {
       clearTimeout(deadline)

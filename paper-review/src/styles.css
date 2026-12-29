@@ -204,6 +204,10 @@ button.primary:hover:enabled {
   border-radius: 4px;
 }
 
+.hint {
+  color: var(--ink-soft);
+}
+
 button.large {
   padding: 12px;
   border-radius: 8px;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Project } from '../shared/types.ts'
+import { isBusy, type Project } from '../shared/types.ts'
 import { ApiError, getProject } from './api.ts'
 import { Review } from './Review.tsx'
 import { Setup } from './Setup.tsx'
@@ -36,7 +36,7 @@ export function App() {
     }
     localStorage.setItem(LAST_PROJECT, id)
     if (idFromUrl() !== id) history.replaceState(null, '', `#/${id}`)
-    if (project?.id === id && project.status !== 'compiling') return
+    if (project?.id === id && !isBusy(project.status)) return
 
     let current = true
     const load = () =>

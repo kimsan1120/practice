@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import { DEFAULT_LABELS, type Feedback, type Labels, type Project, type ProjectSummary } from '../shared/types.ts'
-import { COMPILE_ROOT, CompileError, compile, detectEngine, findMainFile } from './compile.ts'
+import {
+  DEFAULT_LABELS, isBusy, type Feedback, type Labels, type Project, type ProjectSummary,
+} from '../shared/types.ts'
+import { COMPILE_ROOT, CompileError, compile, detectEngine, findMainFile, prepareImage } from './compile.ts'
 import { Paper } from './paper.ts'
 import { parseSyncTex } from './synctex.ts'
 import { extractZip, ZipError } from './zip.ts'
@@ -29,7 +31,7 @@ export class Store {
     const file = path.join(this.dir(id), 'project.json')
     if (!fs.existsSync(file)) return null
     const project = JSON.parse(fs.readFileSync(file, 'utf8')) as StoredProject
-    if (project.status === 'compiling' && !this.compiling.has(id)) {
+    if (isBusy(project.status) && !this.compiling.has(id)) {
       project.status = 'failed'
       project.error = '컴파일 도중 서버가 종료되었습니다. 다시 Compile해 주세요.'
     }
@@ -103,6 +105,8 @@ export class Store {
       .flatMap((dir) => [path.join(dir, 'latexmkrc'), path.join(dir, '.latexmkrc')])
       .find((file) => fs.existsSync(file))
     const engine = detectEngine(mainFile, readSources(sourceDir, /\.(tex|sty|cls)$/i), rc && fs.readFileSync(rc, 'utf8'))
+    await prepareImage(() => this.update(id, (p) => void (p.status = 'downloading')))
+    this.update(id, (p) => void (p.status = 'compiling'))
     const { pdf, synctex } = await compile(sourceDir, mainFile, engine)
     fs.writeFileSync(this.pdfPath(id), pdf)
     fs.writeFileSync(path.join(this.dir(id), 'paper.synctex.gz'), synctex)

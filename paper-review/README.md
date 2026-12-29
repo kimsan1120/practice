@@ -2,28 +2,15 @@
 
 Overleaf 프로젝트를 컴파일해 PDF 위에서 피드백을 작성하고, TEX 파일별로 정리된 `feedback.md`로 내보내는 웹 앱입니다.
 
-## 실행
+## 실행 (Windows)
 
-Node.js 22.13 이상과 실행 중인 Docker가 필요합니다.
+1. [Docker Desktop](https://www.docker.com/products/docker-desktop/)을 설치하고 켜 둡니다. 업로드한 LaTeX을 격리해서 컴파일하는 데 필요합니다.
+2. `PaperReview.exe`를 더블클릭하면 브라우저에 앱이 열립니다. 함께 뜨는 검은 창을 닫으면 종료됩니다.
 
-```bash
-npm install
-```
+처음 Compile을 누를 때 LaTeX 환경(TeX Live, 내려받기 약 3GB, 디스크 약 10GB)을 한 번 내려받습니다.
+서명하지 않은 파일이라 Windows가 처음에 경고를 띄울 수 있습니다. 이때는 **추가 정보 → 실행**을 누릅니다.
 
-```bash
-npm run setup
-```
-
-```bash
-npm run build
-```
-
-```bash
-npm start
-```
-
-`npm run setup`은 컴파일에 쓰는 TeX Live 이미지(내려받기 약 3GB, 디스크 약 10GB)를 받습니다. 처음 한 번만 실행하면 됩니다.
-실행 후 http://localhost:3000 을 엽니다.
+작업은 `%LOCALAPPDATA%\Paper Review`에 저장되므로 exe를 옮기거나 새로 받아도 유지됩니다.
 
 ## 사용
 
@@ -32,7 +19,7 @@ npm start
 3. PDF의 Section 제목을 누르면 그 TEX 파일의 피드백 창으로, 왼쪽의 피드백을 누르면 PDF의 하이라이트로 이동합니다.
 4. **Export Feedback**을 누르면 `feedback.md`가 저장됩니다.
 
-모든 작업은 `data/`에 자동 저장되고, 다시 접속하면 마지막 프로젝트가 열립니다.
+모든 작업은 자동 저장되고, 다시 접속하면 마지막 프로젝트가 열립니다.
 
 ## 컴파일 격리
 
@@ -48,15 +35,29 @@ LaTeX은 프로그램을 실행하고 파일을 읽을 수 있으므로, 업로�
 - 참고문헌 목록처럼 TEX 파일에 직접 쓰지 않은 글은 그것을 만든 명령(`\bibliography`)이 있는 파일로 연결됩니다.
 - `pdflscape`로 회전한 페이지의 Section 제목은 클릭할 수 없습니다. SyncTeX가 회전을 기록하지 않기 때문입니다.
 
-## 개발
+## 소스로 실행하고 개발하기
+
+macOS와 Linux에서도 이 방법으로 쓸 수 있습니다. Node.js 22.13 이상과 실행 중인 Docker가 필요합니다.
 
 ```bash
-npm run dev
+npm install
 ```
 
 ```bash
-npm test
+npm run build
 ```
+
+```bash
+npm start
+```
+
+실행 후 http://localhost:3000 을 엽니다. 작업은 `data/`에 저장됩니다.
+
+| 명령 | |
+| --- | --- |
+| `npm run dev` | 개발 서버 |
+| `npm test` | 테스트 |
+| `npm run exe` | `release/PaperReview.exe` 만들기 |
 
 | 환경 변수 | 기본값 | |
 | --- | --- | --- |

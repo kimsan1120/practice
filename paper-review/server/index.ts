@@ -1,6 +1,7 @@
 import path from 'node:path'
 import express, { type NextFunction, type Request, type Response } from 'express'
 import { COLORS, DEFAULT_LABELS, type Labels } from '../shared/types.ts'
+import { DESKTOP_PORT, desktopDataDir, isAlreadyRunning, isDesktop, openBrowser, packedFiles } from './desktop.ts'
 import { Store } from './store.ts'
 import { parseFeedback, parseSelection } from './validate.ts'
 import { MAX_ZIP_BYTES, ZipError } from './zip.ts'
@@ -8,10 +9,11 @@ import { MAX_ZIP_BYTES, ZipError } from './zip.ts'
 // The compile container runs as another user and has to be able to read the sources.
 process.umask(0o022)
 
-const root = path.resolve(import.meta.dirname, '..')
-const store = new Store(process.env.DATA_DIR ?? path.join(root, 'data'))
-const port = Number(process.env.PORT ?? 3000)
+const root = isDesktop ? '' : path.resolve(import.meta.dirname, '..')
+const store = new Store(process.env.DATA_DIR ?? (isDesktop ? desktopDataDir() : path.join(root, 'data')))
+const port = Number(process.env.PORT ?? (isDesktop ? DESKTOP_PORT : 3000))
 const host = process.env.HOST ?? '127.0.0.1'
+const url = `http://${host === '127.0.0.1' ? 'localhost' : host}:${port}`
 
 const app = express()
 app.disable('x-powered-by')
@@ -66,10 +68,14 @@ app.put('/api/projects/:id/feedbacks/:feedbackId', (req, res) => {
   res.sendStatus(204)
 })
 
-for (const folder of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
-  app.use(`/pdfjs/${folder}`, express.static(path.join(root, 'node_modules/pdfjs-dist', folder)))
+if (isDesktop) {
+  app.use(packedFiles)
+} else {
+  for (const folder of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
+    app.use(`/pdfjs/${folder}`, express.static(path.join(root, 'node_modules/pdfjs-dist', folder)))
+  }
+  app.use(express.static(path.join(root, 'dist')))
 }
-app.use(express.static(path.join(root, 'dist')))
 
 app.use((error: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => {
   if (error instanceof ZipError) return void res.status(400).json({ error: error.message })
@@ -79,7 +85,17 @@ app.use((error: Error & { status?: number }, _req: Request, res: Response, _next
   res.status(500).json({ error: '서버 오류가 발생했습니다.' })
 })
 
-app.listen(port, host, (error) => {
-  if (error) throw error
-  console.log(`Paper Review: http://${host === '127.0.0.1' ? 'localhost' : host}:${port}`)
+app.listen(port, host, async (error) => {
+  if (error) {
+    if (!isDesktop) throw error
+    if (await isAlreadyRunning(url)) return openBrowser(url)
+    console.error(`Paper Review를 시작하지 못했습니다. 다른 프로그램이 ${port}번 포트를 쓰고 있는지 확인해 주세요.\n${error.message}`)
+    setInterval(() => {}, 60_000) // keeps the window open, so that the message can be read
+    return
+  }
+  console.log(`Paper Review: ${url}`)
+  if (isDesktop) {
+    console.log('이 창을 닫으면 Paper Review가 종료됩니다.')
+    openBrowser(url)
+  }
 })

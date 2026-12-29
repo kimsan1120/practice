@@ -7,10 +7,10 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "setup": "docker pull texlive/texlive:latest",
     "dev": "concurrently -k -n server,web \"tsx watch server/index.ts\" \"vite\"",
     "build": "tsc --noEmit && vite build",
     "start": "tsx server/index.ts",
+    "exe": "npm run build && node scripts/build-exe.mjs",
     "test": "vitest run"
   },
   "dependencies": {
@@ -32,6 +32,8 @@
     "@types/yauzl": "^3.4.0",
     "@vitejs/plugin-react": "^6.4.0",
     "concurrently": "^10.1.0",
+    "esbuild": "^0.28.2",
+    "postject": "^1.0.0-alpha.6",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"

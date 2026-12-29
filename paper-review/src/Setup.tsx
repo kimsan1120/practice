@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
-import { COLORS, DEFAULT_LABELS, type Color, type Labels, type Project, type ProjectSummary } from '../shared/types.ts'
+import { COLORS, DEFAULT_LABELS, isBusy, type Color, type Labels, type Project, type ProjectSummary } from '../shared/types.ts'
 import { compileProject, listProjects, saveLabels, uploadProject } from './api.ts'
 
 const COLOR_NAMES: Record<Color, string> = {
@@ -23,7 +23,7 @@ export function Setup({ project, notice, onChange }: Props) {
   const [dragging, setDragging] = useState(false)
   const [saved, setSaved] = useState<ProjectSummary[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
-  const compiling = project?.status === 'compiling'
+  const compiling = isBusy(project?.status)
 
   useEffect(() => {
     if (!project) listProjects().then(setSaved, () => {})
@@ -134,8 +134,11 @@ export function Setup({ project, notice, onChange }: Props) {
       </fieldset>
 
       <button className="primary large" disabled={!project || busy || compiling} onClick={compile}>
-        {compiling ? '컴파일 중…' : 'Compile'}
+        {project?.status === 'downloading' ? 'LaTeX 환경 내려받는 중…' : compiling ? '컴파일 중…' : 'Compile'}
       </button>
+      {project?.status === 'downloading' && (
+        <p className="hint">처음 한 번만 필요하며 약 3GB입니다. 끝나면 자동으로 컴파일합니다.</p>
+      )}
       {message && <pre className="error" role="alert">{message}</pre>}
 
       {!project && saved.length > 0 && (
