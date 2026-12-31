@@ -7,6 +7,7 @@ import { FeedbackPanel } from './FeedbackPanel.tsx'
 import { colorVariables, LegendBar } from './Legend.tsx'
 import { SelectionMenu } from './SelectionMenu.tsx'
 import { PaperViewer, type Highlight, type Selected } from './viewer.ts'
+import { savedZoom, ZoomControl } from './ZoomControl.tsx'
 
 const SAVE_TEXT: Record<SaveState, string> = { saved: '저장됨', saving: '저장 중…', error: '저장 실패 · 다시 시도 중' }
 
@@ -38,6 +39,7 @@ export function Review({ project, onLeave }: Props) {
   const [draft, setDraft] = useState<Draft | null>(null)
   /** Feedback whose highlight is being given a new range. */
   const [retargetId, setRetargetId] = useState('')
+  const [zoom, setZoom] = useState(savedZoom)
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [, relayout] = useState(0)
@@ -89,7 +91,7 @@ export function Review({ project, onLeave }: Props) {
   useLayoutEffect(() => void (events.current = { onSelect, onHighlight, onText }))
 
   useEffect(() => {
-    const paper = new PaperViewer(container.current!, project.headings, {
+    const paper = new PaperViewer(container.current!, project.headings, savedZoom() / 100, {
       onSelect: (selected) => events.current.onSelect(selected),
       onHighlight: (id) => events.current.onHighlight(id),
       onHeading: showFile,
@@ -245,7 +247,16 @@ export function Review({ project, onLeave }: Props) {
         )}
       </section>
 
-      <LegendBar legend={legend} onChange={changeLegend} />
+      <footer className="bottom-bar">
+        <LegendBar legend={legend} onChange={changeLegend} />
+        <ZoomControl
+          zoom={zoom}
+          onZoom={(percent) => {
+            setZoom(percent)
+            viewer.current?.setZoom(percent / 100)
+          }}
+        />
+      </footer>
     </div>
   )
 }

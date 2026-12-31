@@ -519,12 +519,14 @@ button.large {
 
 .card footer {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin: 6px -8px -6px;
 }
 
 .card footer button {
   padding: 4px 8px;
+  white-space: nowrap;
   border: 0;
   background: none;
   color: var(--ink-soft);
@@ -548,7 +550,7 @@ button.large {
 .pages {
   position: absolute;
   inset: 0;
-  overflow: hidden scroll;
+  overflow: auto scroll;
 }
 
 .pdfViewer {
@@ -671,17 +673,25 @@ button.large {
   color: var(--ink);
 }
 
-/* Bottom: what the colours mean */
+/* Bottom: what the colours mean, and the size of the paper */
+
+.bottom-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px 16px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
 
 .legend {
-  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 2px 6px;
-  padding: 6px 10px;
-  border-top: 1px solid var(--line);
-  background: var(--surface);
   list-style: none;
 }
 
@@ -740,6 +750,37 @@ button.entry[aria-expanded='true'] {
 
 .legend-editor .palette {
   grid-template-columns: repeat(5, 1fr);
+}
+
+.zoom {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.zoom button {
+  min-width: 30px;
+  padding: 5px 6px;
+  border: 0;
+  background: none;
+}
+
+.zoom button:hover:enabled {
+  background: var(--panel);
+}
+
+.zoom input {
+  width: 130px;
+  margin: 0;
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+
+.zoom .percent {
+  width: 54px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 @media (max-width: 960px) {

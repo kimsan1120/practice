@@ -1,0 +1,16 @@
+# docker compose up -d --build  →  http://localhost:47318
+name: paper-review
+
+services:
+  app:
+    build: .
+    init: true
+    # Comes back by itself whenever Docker starts.
+    restart: unless-stopped
+    # Only this computer can connect. There is no login, so do not change the address.
+    ports:
+      - 127.0.0.1:47318:47318
+    volumes:
+      - ~/Paper Review:/data
+      # For starting the containers that compile LaTeX.
+      - /var/run/docker.sock:/var/run/docker.sock

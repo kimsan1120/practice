@@ -1,7 +1,8 @@
-import * as pdfjs from 'pdfjs-dist'
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { EventBus, PDFLinkService, PDFViewer, type PDFPageView } from 'pdfjs-dist/web/pdf_viewer.mjs'
-import 'pdfjs-dist/web/pdf_viewer.css'
+// The legacy build is the same viewer for browsers that are not the very latest, such as Safari on an older macOS.
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
+import { EventBus, PDFLinkService, PDFViewer, type PDFPageView } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs'
+import 'pdfjs-dist/legacy/web/pdf_viewer.css'
 import type { PdfLine } from '../shared/feedback.ts'
 import { isHeadingText } from '../shared/text.ts'
 import type { Anchor, Heading, Mark, PageRects, PrintedLine, Rect } from '../shared/types.ts'
@@ -10,7 +11,8 @@ import { findRulers, isLineNumber, lineNumberAt, type Ruler, type TextBox } from
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
 const PAGE_MARGIN = 56
-const MAX_SCALE = 1.8
+const MAX_SCALE = 1.8 // at 100%
+const ZOOM_PAUSE = 250 // milliseconds without zooming before pages are drawn sharply again
 const CLICK_REACH = 12 // pixels between a click and the text it is meant for
 
 export interface Selected {
@@ -58,7 +60,7 @@ export class PaperViewer {
   private readonly rulers = new Map<number, Promise<Ruler[]>>()
   private dragging = false
 
-  constructor(container: HTMLDivElement, headings: Heading[], events: Events) {
+  constructor(container: HTMLDivElement, headings: Heading[], private zoom: number, events: Events) {
     this.container = container
     this.headings = headings
     this.events = events
@@ -77,8 +79,13 @@ export class PaperViewer {
     } as ConstructorParameters<typeof PDFViewer>[0])
     linkService.setViewer(this.viewer)
 
-    eventBus.on('pagesinit', () => this.fit())
+    eventBus.on('pagesinit', () => {
+      this.fit()
+      container.scrollLeft = (container.scrollWidth - container.clientWidth) / 2
+    })
     eventBus.on('pagesloaded', () => events.onLayout())
+    // Drawing a page starts by clearing it, highlights included.
+    eventBus.on('pagerender', ({ pageNumber }: { pageNumber: number }) => this.draw(pageNumber))
     eventBus.on('pagerendered', ({ pageNumber }: { pageNumber: number }) => this.draw(pageNumber))
     eventBus.on('textlayerrendered', ({ pageNumber }: { pageNumber: number }) => this.linkHeadings(pageNumber))
 
@@ -126,7 +133,11 @@ export class PaperViewer {
 
   scrollTo({ areas }: Anchor) {
     const box = this.place(areas[0].page, areas[0].rects[0])
-    if (box) this.container.scrollTo({ top: box.top - this.container.clientHeight / 3, behavior: 'smooth' })
+    if (!box) return
+    const { clientWidth, clientHeight, scrollLeft } = this.container
+    const visible = box.left >= scrollLeft && box.left + box.width <= scrollLeft + clientWidth
+    const left = visible ? scrollLeft : box.left + Math.min(box.width, clientWidth) / 2 - clientWidth / 2
+    this.container.scrollTo({ top: box.top - clientHeight / 3, left, behavior: 'smooth' })
   }
 
   /** The first and last printed line of an area, with their line numbers if the paper has them. */
@@ -215,13 +226,37 @@ export class PaperViewer {
     return this.viewer.getPageView(page - 1)
   }
 
-  private fit() {
-    const first = this.view(1)
-    if (!first) return
-    const available = this.container.clientWidth - PAGE_MARGIN
-    const scale = Math.min((available / first.width) * first.scale, MAX_SCALE)
-    if (scale > 0 && Math.abs(scale - this.viewer.currentScale) > 0.001) this.viewer.currentScale = scale
+  /** The size of the paper: 1 fills the width of the pane. */
+  setZoom(zoom: number) {
+    this.zoom = zoom
+    const scale = this.targetScale()
+    if (!scale) return
+    // What is in the middle of the pane stays there.
+    const { container } = this
+    const middle = container.scrollTop + container.clientHeight / 2
+    const pages = Array.from({ length: this.viewer.pagesCount }, (_, i) => this.view(i + 1)!.div)
+    const page = pages.findLast((div) => div.offsetTop <= middle) ?? pages[0]
+    const x = (container.scrollLeft + container.clientWidth / 2 - page.offsetLeft) / page.clientWidth
+    const y = (middle - page.offsetTop) / page.clientHeight
+    this.viewer.updateScale({ drawingDelay: ZOOM_PAUSE, scaleFactor: scale / this.viewer.currentScale })
+    container.scrollLeft = page.offsetLeft + x * page.clientWidth - container.clientWidth / 2
+    container.scrollTop = page.offsetTop + y * page.clientHeight - container.clientHeight / 2
     this.events.onLayout()
+  }
+
+  private fit() {
+    const scale = this.targetScale()
+    if (!scale) return
+    if (scale !== this.viewer.currentScale) this.viewer.currentScale = scale
+    this.events.onLayout()
+  }
+
+  /** Whole percents, because pdf.js rounds to those when it zooms. */
+  private targetScale(): number | null {
+    const first = this.view(1)
+    if (!first) return null
+    const width = Math.min(((this.container.clientWidth - PAGE_MARGIN) / first.width) * first.scale, MAX_SCALE)
+    return width > 0 ? Math.max(Math.floor(width * this.zoom * 100), 10) / 100 : null
   }
 
   /** Page coordinates (points from the top-left corner) → fractions of the page as shown. */

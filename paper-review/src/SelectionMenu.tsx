@@ -37,7 +37,8 @@ export function SelectionMenu(props: Props) {
     let top = last.top + last.height + GAP
     if (top + offsetHeight > bottom - GAP) top = first.top - offsetHeight - GAP
     top = Math.min(Math.max(top, view.scrollTop + GAP), bottom - offsetHeight - GAP)
-    const left = Math.min(Math.max(last.left, GAP), view.clientWidth - offsetWidth - GAP)
+    const right = view.scrollLeft + view.clientWidth
+    const left = Math.min(Math.max(last.left, view.scrollLeft + GAP), right - offsetWidth - GAP)
     setPosition((old) => (Math.abs(old.left - left) + Math.abs(old.top - top) < 1 ? old : { left, top }))
   })
 

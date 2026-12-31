@@ -5,16 +5,13 @@ import { Store } from './store.ts'
 import { parseFeedback, parseLegend, parseSelection } from './validate.ts'
 import { MAX_ZIP_BYTES, ZipError } from './zip.ts'
 
-// The compile container runs as another user and has to be able to read the sources.
-process.umask(0o022)
-
 if (isDesktop) addDockerToPath()
 
 const root = isDesktop ? '' : path.resolve(import.meta.dirname, '..')
 const store = new Store(process.env.DATA_DIR ?? (isDesktop ? desktopDataDir() : path.join(root, 'data')))
 const port = Number(process.env.PORT ?? (isDesktop ? DESKTOP_PORT : 3000))
 const host = process.env.HOST ?? '127.0.0.1'
-const url = `http://${host === '127.0.0.1' ? 'localhost' : host}:${port}`
+const url = `http://${['127.0.0.1', '0.0.0.0'].includes(host) ? 'localhost' : host}:${port}`
 
 const app = express()
 app.disable('x-powered-by')

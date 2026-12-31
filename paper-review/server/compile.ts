@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
-import { extract } from 'tar-stream'
+import { extract, pack } from 'tar-stream'
 import { stripComments } from './tex.ts'
 
 export const TEX_IMAGE = process.env.TEX_IMAGE ?? 'texlive/texlive:latest'
@@ -82,10 +83,11 @@ export async function compile(sourceDir: string, mainFile: string, engine: Engin
   return { pdf, synctex }
 }
 
-// The project is untrusted: TeX can run programs and read files. The container has no network, no privileges and a
-// read-only view of the sources, and it works in memory. Its only way out is the tar stream on stdout.
+// The project is untrusted: TeX can run programs and read files. The container has no network, no privileges and no
+// access to files on this computer. It gets a copy of the sources as a tar stream on stdin, works in memory, and its
+// only way out is the tar stream on stdout.
 const SCRIPT = `
-cp -r /src/. ${COMPILE_ROOT} 2>/dev/null
+tar -xf - --no-same-owner
 cd "$(dirname "$1")"
 name="$(basename "$1")"
 base="\${name%.*}"
@@ -103,7 +105,7 @@ tar -cf - -C /out .
 async function runLatex(sourceDir: string, mainFile: string, engine: Engine): Promise<Map<string, Buffer>> {
   const name = `paper-review-${randomUUID()}`
   const args = [
-    'run', '--rm', '--name', name, '--pull', 'never',
+    'run', '--rm', '--interactive', '--name', name, '--pull', 'never',
     '--network', 'none',
     '--read-only',
     '--cap-drop', 'ALL',
@@ -118,12 +120,11 @@ async function runLatex(sourceDir: string, mainFile: string, engine: Engine): Pr
     '--env', 'HOME=/tmp',
     '--env', 'TEXMFVAR=/tmp/texmf-var',
     '--env', 'TEXMFCACHE=/tmp/texmf-var',
-    '--volume', `${path.resolve(sourceDir)}:/src:ro`,
     '--workdir', COMPILE_ROOT,
     '--entrypoint', '/bin/sh',
     TEX_IMAGE, '-c', SCRIPT, 'compile', mainFile, engine,
   ]
-  const { stdout, stderr, code } = await run(args, name)
+  const { stdout, stderr, code } = await run(args, { name, input: writeTar(sourceDir) })
   if (code === 124 || code === 137) {
     throw new CompileError(`컴파일이 제한(시간 ${TIMEOUT_SECONDS}초, 메모리 3GB)을 넘어 중단되었습니다.`)
   }
@@ -131,12 +132,19 @@ async function runLatex(sourceDir: string, mainFile: string, engine: Engine): Pr
   return readTar(stdout)
 }
 
-/** Runs a docker command. `container` names the one it starts, which is then stopped if it does not come back. */
-function run(args: string[], container?: string): Promise<{ stdout: Buffer; stderr: string; code: number | null }> {
+/** Runs a docker command. `container` is the one it starts: it gets `input` and is stopped if it does not come back. */
+function run(
+  args: string[],
+  container?: { name: string; input: Readable },
+): Promise<{ stdout: Buffer; stderr: string; code: number | null }> {
   return new Promise((resolve, reject) => {
-    const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    const child = spawn('docker', args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    // A container that stops early leaves input unread; its exit code tells what went wrong.
+    child.stdin.on('error', () => {})
+    if (container) container.input.on('error', () => child.stdin.destroy()).pipe(child.stdin)
+    else child.stdin.end()
     const kill = () => {
-      if (container) spawn('docker', ['kill', container], { stdio: 'ignore', windowsHide: true }).on('error', () => {})
+      if (container) spawn('docker', ['kill', container.name], { stdio: 'ignore', windowsHide: true }).on('error', () => {})
     }
     // The script stops LaTeX itself; this only covers a container that hangs.
     const deadline = container ? setTimeout(kill, (TIMEOUT_SECONDS + 60) * 1000) : undefined
@@ -159,6 +167,25 @@ function run(args: string[], container?: string): Promise<{ stdout: Buffer; stde
       else resolve({ stdout: Buffer.concat(chunks), stderr, code })
     })
   })
+}
+
+/** The files of a folder as a tar stream, one in memory at a time. */
+function writeTar(dir: string): Readable {
+  const tar = pack()
+  const fill = async () => {
+    for (const entry of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue
+      const file = path.join(entry.parentPath, entry.name)
+      const name = path.relative(dir, file).split(path.sep).join('/')
+      const content = await fs.promises.readFile(file)
+      await new Promise<void>((resolve, reject) => {
+        tar.entry({ name }, content, (error) => (error ? reject(error) : resolve()))
+      })
+    }
+    tar.finalize()
+  }
+  fill().catch((error: Error) => tar.destroy(error))
+  return tar as unknown as Readable
 }
 
 /** Reads paper.* from the container's tar stream into memory; nothing is unpacked to disk by name. */
