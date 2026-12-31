@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import {
-  DEFAULT_COLORS, DEFAULT_LABELS, isBusy, type Feedback, type Legend, type Project, type ProjectSummary,
+  DEFAULT_COLORS, DEFAULT_LABELS, isBusy,
+  type BuildSummary, type Feedback, type FolderBuild, type Legend, type Project, type ProjectSummary,
 } from '../shared/types.ts'
 import { COMPILE_ROOT, CompileError, compile, detectEngine, findMainFile, prepareImage } from './compile.ts'
 import { Paper } from './paper.ts'
@@ -13,6 +14,7 @@ import { extractZip, ZipError } from './zip.ts'
 type StoredProject = Project & { mainFile: string }
 
 const MAX_SYNCTEX_BYTES = 512 * 1024 * 1024
+const KEPT_BUILDS = 2 // the version being compiled, and the one still on screen meanwhile
 
 /** Projects on disk, one folder each: project.json, source/, paper.pdf and paper.synctex.gz. */
 export class Store {
@@ -39,29 +41,53 @@ export class Store {
     return project
   }
 
-  list(): ProjectSummary[] {
+  private all(): Project[] {
     return fs
       .readdirSync(this.root)
       .map((id) => this.get(id))
       .filter((project) => project !== null)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }
+
+  list(): ProjectSummary[] {
+    return this.all()
+      .filter((project) => !project.folder)
       .map(({ id, name, updatedAt, status, feedbacks }) => ({
         id, name, updatedAt, status, feedbackCount: feedbacks.length,
       }))
   }
 
-  async create(name: string, zip: Buffer): Promise<Project> {
+  /** The compiled versions of a paper folder, latest first. */
+  builds(key: string): BuildSummary[] {
+    return this.all()
+      .filter(({ folder }) => folder?.key === key)
+      .map(({ id, status, folder }) => ({ id, status, digest: folder!.digest }))
+  }
+
+  deleteBuilds(key: string) {
+    for (const { id } of this.builds(key)) this.delete(id)
+  }
+
+  /** Earlier versions are not needed once there are newer ones: the paper is in its folder. */
+  private prune(key: string, latest: string) {
+    let ready = 0
+    for (const { id, status } of this.builds(key)) {
+      if (status === 'ready' ? ++ready > KEPT_BUILDS : id !== latest && !isBusy(status)) this.delete(id)
+    }
+  }
+
+  async create(name: string, zip: Buffer, folder?: FolderBuild | null): Promise<Project> {
     const id = randomUUID()
     const sourceDir = path.join(this.dir(id), 'source')
     fs.mkdirSync(sourceDir, { recursive: true, mode: 0o755 })
     try {
       await extractZip(zip, sourceDir)
       const mainFile = findMainFile(readSources(sourceDir))
-      if (!mainFile) throw new ZipError('ZIP에서 \\documentclass가 있는 TEX 파일을 찾지 못했습니다.')
+      if (!mainFile) throw new ZipError('\\documentclass가 있는 TEX 파일을 찾지 못했습니다. 논문 전체가 들어 있는지 확인해 주세요.')
       const project: StoredProject = {
         id, name, mainFile,
         updatedAt: '', status: 'uploaded', error: null, labels: DEFAULT_LABELS, colors: DEFAULT_COLORS,
-        files: [], headings: [], feedbacks: [],
+        files: [], headings: [], feedbacks: [], ...(folder && { folder }),
       }
       this.write(project)
       return project
@@ -109,7 +135,10 @@ export class Store {
         },
       )
       .then((outcome) => this.update(id, (p) => void Object.assign(p, outcome)))
-      .finally(() => this.compiling.delete(id))
+      .finally(() => {
+        this.compiling.delete(id)
+        if (project.folder) this.prune(project.folder.key, id)
+      })
     return started
   }
 

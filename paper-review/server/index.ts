@@ -2,7 +2,7 @@ import path from 'node:path'
 import express, { type NextFunction, type Request, type Response } from 'express'
 import { addDockerToPath, DESKTOP_PORT, desktopDataDir, isAlreadyRunning, isDesktop, openBrowser, packedFiles } from './desktop.ts'
 import { Store } from './store.ts'
-import { parseFeedback, parseLegend, parseSelection } from './validate.ts'
+import { isFolderKey, parseFeedback, parseFolderBuild, parseLegend, parseSelection } from '../shared/validate.ts'
 import { MAX_ZIP_BYTES, ZipError } from './zip.ts'
 
 if (isDesktop) addDockerToPath()
@@ -27,7 +27,19 @@ app.get('/api/projects', (_req, res) => void res.json(store.list()))
 app.post('/api/projects', express.raw({ type: 'application/zip', limit: MAX_ZIP_BYTES }), async (req, res) => {
   if (!Buffer.isBuffer(req.body)) throw new ZipError('ZIP 파일이 아닙니다.')
   const name = String(req.query.name ?? '').replace(/\.zip$/i, '').trim().slice(0, 200)
-  res.status(201).json(await store.create(name || '제목 없는 프로젝트', req.body))
+  res.status(201).json(await store.create(name || '제목 없는 프로젝트', req.body, parseFolderBuild(req.query)))
+})
+
+app.param('key', (_req, res, next, key) => {
+  if (isFolderKey(key)) next()
+  else res.sendStatus(404)
+})
+
+app.get('/api/folders/:key', (req, res) => void res.json(store.builds(req.params.key)))
+
+app.delete('/api/folders/:key', (req, res) => {
+  store.deleteBuilds(req.params.key)
+  res.sendStatus(204)
 })
 
 app.get('/api/projects/:id', (req, res) => void res.json(store.get(req.params.id)))

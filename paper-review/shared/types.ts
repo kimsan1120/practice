@@ -63,6 +63,12 @@ export interface Source {
   lineEnd: number
 }
 
+/** The text printed right before and after a sentence, as `condense` leaves it. */
+export interface Context {
+  before: string
+  after: string
+}
+
 export interface Feedback {
   id: string
   mark: Mark
@@ -71,6 +77,13 @@ export interface Feedback {
   anchor: Anchor
   source: Source
   highlightDeleted: boolean
+  /** Helps to find the sentence again in the next version of the paper. */
+  context?: Context
+  /**
+   * Set once the paper no longer has the sentence as it was. `now` is what stands in its place, empty if it was taken
+   * out, and `anchor` and `source` are that place. It is null, and they mean nothing, if the place was not found.
+   */
+  outdated?: { now: string | null }
 }
 
 export interface TexFile {
@@ -101,7 +114,17 @@ export interface Project extends Legend {
   files: TexFile[]
   headings: Heading[]
   feedbacks: Feedback[]
+  /** Set when this is one compiled version of a paper folder. The review itself is kept in that folder. */
+  folder?: FolderBuild
 }
+
+export interface FolderBuild {
+  key: string
+  /** Hash of all sources, to recognize a version that was compiled before. */
+  digest: string
+}
+
+export type BuildSummary = Pick<Project, 'id' | 'status'> & { digest: string }
 
 export type ProjectSummary = Pick<Project, 'id' | 'name' | 'updatedAt' | 'status'> & { feedbackCount: number }
 

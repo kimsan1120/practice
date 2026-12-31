@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { Store } from '../server/store.ts'
-import { parseLegend } from '../server/validate.ts'
+import { parseLegend } from '../shared/validate.ts'
 import { DEFAULT_COLORS, DEFAULT_LABELS, type Feedback } from '../shared/types.ts'
 
 const ID = '11111111-2222-3333-4444-555555555555'

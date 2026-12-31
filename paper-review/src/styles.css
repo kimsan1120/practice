@@ -163,6 +163,25 @@ button.primary:hover:enabled {
   letter-spacing: -0.02em;
 }
 
+.choose {
+  display: grid;
+  gap: 8px;
+}
+
+.link {
+  justify-self: center;
+  padding: 4px 8px;
+  border-color: transparent;
+  background: none;
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.choose .hint {
+  text-align: center;
+}
+
 .dropzone {
   display: grid;
   gap: 4px;
@@ -318,8 +337,40 @@ button.large {
   height: 100vh;
 }
 
-.review > header {
+.top {
   grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.notice {
+  padding: 8px 16px;
+  border-bottom: 1px solid #ecd78f;
+  background: #fff6d6;
+  overflow-wrap: anywhere;
+}
+
+.notice.problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  border-color: #f0c4c0;
+  background: #fdeceb;
+}
+
+.notice pre {
+  flex: 1;
+  max-height: 30vh;
+  margin: 0;
+  overflow-y: auto;
+  font-family: inherit;
+  white-space: pre-wrap;
+}
+
+.notice button {
+  flex: none;
+}
+
+.top header {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -328,12 +379,18 @@ button.large {
   background: var(--surface);
 }
 
-.review > header h1 {
+.top h1 {
   overflow: hidden;
   font-size: 15px;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.top header small {
+  flex: none;
+  color: var(--ink-soft);
+  font-size: 13px;
 }
 
 .save-state {
@@ -347,7 +404,7 @@ button.large {
   color: var(--danger);
 }
 
-.review > header button {
+.top header button {
   flex: none;
 }
 
@@ -407,6 +464,30 @@ button.large {
   font-weight: 700;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
+}
+
+.outdated {
+  margin: 24px 0 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-soft);
+}
+
+.outdated h2 {
+  margin-bottom: 4px;
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.now h4 {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.card .now blockquote {
+  margin-top: 2px;
 }
 
 .empty {
@@ -572,6 +653,15 @@ button.large {
   position: absolute;
   border-radius: 2px;
   background: var(--mark);
+}
+
+/* Only the place of a sentence that has changed. */
+.highlights div[data-mark='none'] {
+  background: #fff;
+}
+
+.highlights div[data-mark='none'][data-state='normal'] {
+  outline: 1.5px dashed var(--ink-soft);
 }
 
 .highlights div[data-mark='strike'] {

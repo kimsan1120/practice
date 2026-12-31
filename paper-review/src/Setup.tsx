@@ -1,99 +1,63 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { recolor } from '../shared/feedback.ts'
 import {
-  COLORS, DEFAULT_COLORS, DEFAULT_LABELS, isBusy, PALETTE, type Color, type Legend, type Project, type ProjectSummary,
+  COLORS, DEFAULT_COLORS, DEFAULT_LABELS, isBusy, PALETTE,
+  type Color, type Legend, type Project, type ProjectSummary, type Status,
 } from '../shared/types.ts'
-import { compileProject, deleteProject, listProjects, saveLegend, uploadProject } from './api.ts'
+import { compileProject, deleteBuilds, deleteProject, listProjects, saveLegend, uploadProject } from './api.ts'
 import { ConfirmButton } from './ConfirmButton.tsx'
+import { canOpenFolders, forgetFolder, recentFolders, rememberFolder, type RecentFolder } from './folder.ts'
 import { colorVariables, Palette } from './Legend.tsx'
 
 const colorName = (value: string) => PALETTE.find((choice) => choice.value === value)!.name
+const date = (value: string) => new Date(value).toLocaleDateString('ko-KR')
 
-interface Props {
-  project: Project | null
-  notice: string
-  onChange: (project: Project | null) => void
+interface ViewProps {
+  /** Of the paper that has been chosen. */
+  name?: string
+  status?: Status
+  /** Something is on its way to the server. */
+  busy?: boolean
+  message?: string | null
+  legend: Legend
+  onLegend: (legend: Legend) => void
+  onFolder: (folder: FileSystemDirectoryHandle) => void
+  onZip: (file: File) => void
+  onError: (message: string) => void
+  onCompile: () => void
+  children?: ReactNode
 }
 
-export function Setup({ project, notice, onChange }: Props) {
-  const [legend, setLegend] = useState<Legend>({
-    labels: project?.labels ?? DEFAULT_LABELS,
-    colors: project?.colors ?? DEFAULT_COLORS,
-  })
+/** Choosing a paper, naming the colours and compiling: the same for a folder and for a ZIP. */
+export function SetupView({ name, status, busy, message, legend, onLegend, onError, onCompile, children, ...props }: ViewProps) {
   const [recoloring, setRecoloring] = useState<Color | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const [dragging, setDragging] = useState(false)
-  const [saved, setSaved] = useState<ProjectSummary[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
-  const compiling = isBusy(project?.status)
+  const compiling = isBusy(status)
+  const blocked = busy || compiling
 
-  useEffect(() => {
-    listProjects().then(setSaved, () => {})
-  }, [project])
-
-  // Names and colours are saved as they change.
-  const edited = useRef(false)
-  useEffect(() => {
-    if (!project || compiling || !edited.current) return
-    const timer = setTimeout(() => saveLegend(project.id, legend).catch((e: Error) => setError(e.message)), 300)
-    return () => clearTimeout(timer)
-  }, [legend, project, compiling])
-
-  const change = (part: Partial<Legend>) => {
-    edited.current = true
-    setLegend({ ...legend, ...part })
-  }
-
-  const attempt = async (action: () => Promise<Project>) => {
-    setBusy(true)
-    setError('')
+  const pickFolder = async () => {
     try {
-      onChange(await action())
-    } catch (reason) {
-      setError((reason as Error).message)
-    } finally {
-      setBusy(false)
+      props.onFolder(await window.showDirectoryPicker!({ id: 'paper', mode: 'readwrite' }))
+    } catch (error) {
+      if ((error as DOMException).name !== 'AbortError') onError('폴더를 열 수 없습니다. 다른 폴더인지 확인해 주세요.')
     }
   }
-
-  const upload = (file: File | undefined) => {
-    if (!file || busy || compiling) return
-    if (!/\.zip$/i.test(file.name)) {
-      setError('ZIP 파일만 업로드할 수 있습니다.')
-      return
-    }
-    void attempt(async () => {
-      const created = await uploadProject(file)
-      await saveLegend(created.id, legend)
-      return { ...created, ...legend }
-    })
+  const pickZip = (file: File | undefined) => {
+    if (!file) return
+    if (/\.zip$/i.test(file.name)) props.onZip(file)
+    else onError(canOpenFolders ? '논문 폴더나 ZIP 파일을 놓아 주세요.' : 'ZIP 파일만 업로드할 수 있습니다.')
   }
 
-  const compile = () =>
-    void attempt(async () => {
-      await saveLegend(project!.id, legend)
-      return { ...(await compileProject(project!.id)), ...legend }
-    })
-
-  const remove = async (id: string) => {
-    setError('')
-    try {
-      await deleteProject(id)
-      setSaved((all) => all.filter((item) => item.id !== id))
-      if (id === project?.id) onChange(null)
-    } catch (reason) {
-      setError((reason as Error).message)
-    }
-  }
-
-  const onDrop = (event: DragEvent) => {
+  const onDrop = async (event: DragEvent) => {
     event.preventDefault()
     setDragging(false)
-    upload(event.dataTransfer.files[0])
+    if (blocked) return
+    const file = event.dataTransfer.files[0]
+    const handle = await event.dataTransfer.items[0]?.getAsFileSystemHandle?.()
+    if (handle?.kind === 'directory') props.onFolder(handle as FileSystemDirectoryHandle)
+    else pickZip(file)
   }
-
-  const message = error || notice || (project?.status === 'failed' && project.error)
 
   return (
     <main
@@ -104,41 +68,53 @@ export function Setup({ project, notice, onChange }: Props) {
         setDragging(true)
       }}
       onDragLeave={(event) => event.currentTarget.contains(event.relatedTarget as Node) || setDragging(false)}
-      onDrop={onDrop}
+      onDrop={(event) => void onDrop(event)}
     >
       <h1>Paper Review</h1>
 
-      <button
-        className="dropzone"
-        data-dragging={dragging}
-        data-filled={!!project}
-        disabled={busy || compiling}
-        onClick={() => fileInput.current!.click()}
-      >
-        {project ? (
-          <>
-            <strong>{project.name}</strong>
-            <span>다른 프로젝트를 쓰려면 ZIP을 여기에 놓으세요</span>
-          </>
+      <div className="choose">
+        <button
+          className="dropzone"
+          data-dragging={dragging}
+          data-filled={!!name}
+          disabled={blocked}
+          onClick={() => (canOpenFolders ? void pickFolder() : fileInput.current!.click())}
+        >
+          {name ? (
+            <>
+              <strong>{name}</strong>
+              <span>다른 논문을 쓰려면 여기에 놓으세요</span>
+            </>
+          ) : canOpenFolders ? (
+            <>
+              <strong>{busy ? '업로드 중…' : '논문 폴더를 여기에 놓으세요'}</strong>
+              <span>또는 클릭해서 폴더 선택. Google Drive와 동기화되는 폴더도 됩니다.</span>
+            </>
+          ) : (
+            <>
+              <strong>{busy ? '업로드 중…' : 'Overleaf ZIP을 여기에 놓으세요'}</strong>
+              <span>또는 클릭해서 파일 선택</span>
+            </>
+          )}
+        </button>
+        {canOpenFolders ? (
+          <button className="link" disabled={blocked} onClick={() => fileInput.current!.click()}>폴더 대신 ZIP 파일로 시작</button>
         ) : (
-          <>
-            <strong>{busy ? '업로드 중…' : 'Overleaf ZIP을 여기에 놓으세요'}</strong>
-            <span>또는 클릭해서 파일 선택</span>
-          </>
+          <p className="hint">논문 폴더를 바로 열려면 Chrome이나 Edge로 접속하세요.</p>
         )}
-      </button>
+      </div>
       <input
         ref={fileInput}
         type="file"
         accept=".zip"
         hidden
         onChange={(event) => {
-          upload(event.target.files?.[0])
+          pickZip(event.target.files?.[0])
           event.target.value = ''
         }}
       />
 
-      <fieldset className="labels" disabled={busy || compiling}>
+      <fieldset className="labels" disabled={blocked}>
         <legend>색상별 피드백 유형</legend>
         {COLORS.map((color) => (
           <div className="label" key={color}>
@@ -157,13 +133,13 @@ export function Setup({ project, notice, onChange }: Props) {
               placeholder={DEFAULT_LABELS[color]}
               maxLength={100}
               aria-label={`${colorName(legend.colors[color])}의 의미`}
-              onChange={(event) => change({ labels: { ...legend.labels, [color]: event.target.value } })}
+              onChange={(event) => onLegend({ ...legend, labels: { ...legend.labels, [color]: event.target.value } })}
             />
             {recoloring === color && (
               <Palette
                 value={legend.colors[color]}
                 onPick={(value) => {
-                  change({ colors: recolor(legend.colors, color, value) })
+                  onLegend({ ...legend, colors: recolor(legend.colors, color, value) })
                   setRecoloring(null)
                 }}
               />
@@ -172,23 +148,132 @@ export function Setup({ project, notice, onChange }: Props) {
         ))}
       </fieldset>
 
-      <button className="primary large" disabled={!project || busy || compiling} onClick={compile}>
-        {project?.status === 'downloading' ? 'LaTeX 환경 내려받는 중…' : compiling ? '컴파일 중…' : 'Compile'}
+      <button className="primary large" disabled={!name || blocked} onClick={onCompile}>
+        {status === 'downloading' ? 'LaTeX 환경 내려받는 중…' : compiling ? '컴파일 중…' : 'Compile'}
       </button>
-      {project?.status === 'downloading' && (
+      {status === 'downloading' && (
         <p className="hint">처음 한 번만 필요하며 약 3GB입니다. 끝나면 자동으로 컴파일합니다.</p>
       )}
       {message && <pre className="error" role="alert">{message}</pre>}
 
+      {children}
+    </main>
+  )
+}
+
+interface Props {
+  project: Project | null
+  notice: string
+  onChange: (project: Project | null) => void
+  onFolder: (key: string) => void
+}
+
+/** The start page, and a project from a ZIP until it is compiled. */
+export function Setup({ project, notice, onChange, onFolder }: Props) {
+  const [legend, setLegend] = useState<Legend>({
+    labels: project?.labels ?? DEFAULT_LABELS,
+    colors: project?.colors ?? DEFAULT_COLORS,
+  })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState<ProjectSummary[]>([])
+  const [folders, setFolders] = useState<RecentFolder[]>([])
+  const compiling = isBusy(project?.status)
+
+  useEffect(() => {
+    listProjects().then(setSaved, () => {})
+    if (canOpenFolders) recentFolders().then(setFolders, () => {})
+  }, [project])
+
+  // Names and colours are saved as they change.
+  const edited = useRef(false)
+  useEffect(() => {
+    if (!project || compiling || !edited.current) return
+    const timer = setTimeout(() => saveLegend(project.id, legend).catch((e: Error) => setError(e.message)), 300)
+    return () => clearTimeout(timer)
+  }, [legend, project, compiling])
+
+  const attempt = async (action: () => Promise<Project>) => {
+    setBusy(true)
+    setError('')
+    try {
+      onChange(await action())
+    } catch (reason) {
+      setError((reason as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const upload = (file: File) =>
+    void attempt(async () => {
+      const created = await uploadProject(file.name, file)
+      await saveLegend(created.id, legend)
+      return { ...created, ...legend }
+    })
+
+  const compile = () =>
+    void attempt(async () => {
+      await saveLegend(project!.id, legend)
+      return { ...(await compileProject(project!.id)), ...legend }
+    })
+
+  const remove = async (id: string) => {
+    setError('')
+    try {
+      await deleteProject(id)
+      setSaved((all) => all.filter((item) => item.id !== id))
+      if (id === project?.id) onChange(null)
+    } catch (reason) {
+      setError((reason as Error).message)
+    }
+  }
+
+  const forget = async (key: string) => {
+    await forgetFolder(key)
+    setFolders((all) => all.filter((folder) => folder.key !== key))
+    await deleteBuilds(key).catch(() => {})
+  }
+
+  return (
+    <SetupView
+      name={project?.name}
+      status={project?.status}
+      busy={busy}
+      message={error || notice || (project?.status === 'failed' ? project.error : null)}
+      legend={legend}
+      onLegend={(next) => {
+        edited.current = true
+        setLegend(next)
+      }}
+      onFolder={(folder) => void rememberFolder(folder).then(onFolder)}
+      onZip={upload}
+      onError={setError}
+      onCompile={compile}
+    >
+      {folders.length > 0 && (
+        <section className="saved">
+          <h2>논문 폴더</h2>
+          {folders.map(({ key, name, openedAt }) => (
+            <div className="saved-project" key={key}>
+              <a href={`#/folder/${key}`}>
+                <span>{name}</span>
+                <small>{date(openedAt)}</small>
+              </a>
+              <ConfirmButton question="목록에서 뺄까요?" label={`${name} 목록에서 빼기`} onConfirm={() => void forget(key)}>빼기</ConfirmButton>
+            </div>
+          ))}
+        </section>
+      )}
       {saved.length > 0 && (
         <section className="saved">
-          <h2>저장된 프로젝트</h2>
+          <h2>ZIP으로 만든 프로젝트</h2>
           {saved.map((item) => (
             <div className="saved-project" key={item.id}>
               <a href={`#/${item.id}`} aria-current={item.id === project?.id}>
                 <span>{item.name}</span>
                 <small>
-                  피드백 {item.feedbackCount}개 · {new Date(item.updatedAt).toLocaleDateString('ko-KR')}
+                  피드백 {item.feedbackCount}개 · {date(item.updatedAt)}
                 </small>
               </a>
               <ConfirmButton
@@ -203,6 +288,6 @@ export function Setup({ project, notice, onChange }: Props) {
           ))}
         </section>
       )}
-    </main>
+    </SetupView>
   )
 }

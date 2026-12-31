@@ -3,10 +3,9 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { EventBus, PDFLinkService, PDFViewer, type PDFPageView } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs'
 import 'pdfjs-dist/legacy/web/pdf_viewer.css'
-import type { PdfLine } from '../shared/feedback.ts'
 import { isHeadingText } from '../shared/text.ts'
 import type { Anchor, Heading, Mark, PageRects, PrintedLine, Rect } from '../shared/types.ts'
-import { findRulers, isLineNumber, lineNumberAt, type Ruler, type TextBox } from './lineNumbers.ts'
+import { group, PaperText, type Fragment, type Selected } from './paperText.ts'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -15,25 +14,27 @@ const MAX_SCALE = 1.8 // at 100%
 const ZOOM_PAUSE = 250 // milliseconds without zooming before pages are drawn sharply again
 const CLICK_REACH = 12 // pixels between a click and the text it is meant for
 
-export interface Selected {
-  page: number
-  /** Position of the first selected character in the page's reading order. */
-  offset: number
-  lines: PrintedLine[]
-}
+export const openPdf = (url: string): Promise<pdfjs.PDFDocumentProxy> =>
+  pdfjs.getDocument({
+    url,
+    cMapUrl: '/pdfjs/cmaps/',
+    standardFontDataUrl: '/pdfjs/standard_fonts/',
+    wasmUrl: '/pdfjs/wasm/',
+    iccUrl: '/pdfjs/iccs/',
+  }).promise
 
 export interface Highlight {
   id: string
+  /** Null marks a place only: where a sentence stood that has changed since. */
   mark: Mark | null
   areas: PageRects[]
   state: 'normal' | 'active' | 'draft' | 'replaced'
 }
 
-/** A piece of selected text inside one text-layer element. */
-interface Fragment {
+/** What the pane shows: a page, and how far down it the top edge is, as a fraction of its height. */
+export interface Position {
   page: number
-  text: string
-  rect: Rect
+  top: number
 }
 
 interface Events {
@@ -53,14 +54,20 @@ export class PaperViewer {
   private readonly viewer: PDFViewer
   private readonly resizer: ResizeObserver
   private document: pdfjs.PDFDocumentProxy | null = null
+  private paperText: PaperText | null = null
   private highlights: Highlight[] = []
   private readonly headings: Heading[]
   private readonly events: Events
   private readonly container: HTMLDivElement
-  private readonly rulers = new Map<number, Promise<Ruler[]>>()
   private dragging = false
 
-  constructor(container: HTMLDivElement, headings: Heading[], private zoom: number, events: Events) {
+  constructor(
+    container: HTMLDivElement,
+    headings: Heading[],
+    private zoom: number,
+    events: Events,
+    start?: Position | null,
+  ) {
     this.container = container
     this.headings = headings
     this.events = events
@@ -82,6 +89,8 @@ export class PaperViewer {
     eventBus.on('pagesinit', () => {
       this.fit()
       container.scrollLeft = (container.scrollWidth - container.clientWidth) / 2
+      const page = start && this.view(Math.min(start.page, this.viewer.pagesCount))?.div
+      if (page) container.scrollTop = page.offsetTop + start.top * page.clientHeight
     })
     eventBus.on('pagesloaded', () => events.onLayout())
     // Drawing a page starts by clearing it, highlights included.
@@ -107,15 +116,10 @@ export class PaperViewer {
   }
 
   async load(url: string): Promise<void> {
-    const document = await pdfjs.getDocument({
-      url,
-      cMapUrl: '/pdfjs/cmaps/',
-      standardFontDataUrl: '/pdfjs/standard_fonts/',
-      wasmUrl: '/pdfjs/wasm/',
-      iccUrl: '/pdfjs/iccs/',
-    }).promise
+    const document = await openPdf(url)
     if (this.abort.signal.aborted) return void document.loadingTask.destroy()
     this.document = document
+    this.paperText = new PaperText(document)
     this.viewer.setDocument(document)
   }
 
@@ -124,6 +128,20 @@ export class PaperViewer {
     this.resizer.disconnect()
     this.viewer.setDocument(null as never)
     void this.document?.loadingTask.destroy()
+  }
+
+  /** Available once the PDF is loaded. */
+  get text(): PaperText {
+    return this.paperText!
+  }
+
+  position(): Position | null {
+    const top = this.container.scrollTop
+    for (let page = this.viewer.pagesCount; page >= 1; page--) {
+      const { offsetTop, clientHeight } = this.view(page)!.div
+      if (offsetTop <= top || page === 1) return { page, top: (top - offsetTop) / clientHeight }
+    }
+    return null
   }
 
   setHighlights(highlights: Highlight[]) {
@@ -140,13 +158,6 @@ export class PaperViewer {
     this.container.scrollTo({ top: box.top - clientHeight / 3, left, behavior: 'smooth' })
   }
 
-  /** The first and last printed line of an area, with their line numbers if the paper has them. */
-  async pdfLines({ areas }: Anchor): Promise<[PdfLine, PdfLine]> {
-    const last = areas.at(-1)!
-    const line = async (page: number, rect: Rect) => ({ page, number: lineNumberAt(await this.rulersOf(page), rect) })
-    return Promise.all([line(areas[0].page, areas[0].rects[0]), line(last.page, last.rects.at(-1)!)])
-  }
-
   private async click(event: MouseEvent) {
     const target = event.target as HTMLElement
     const page = Number(target.closest<HTMLElement>('.page')?.dataset.pageNumber)
@@ -157,7 +168,7 @@ export class PaperViewer {
     const file = target.closest<HTMLElement>('[data-heading]')?.dataset.heading
     if (file) return this.events.onHeading(file)
     const line = this.textNear(view, page, event)
-    if (line && !isLineNumber(await this.rulersOf(page), { text: line.text, rect: line.rects[0] })) this.events.onText(line)
+    if (line && !(await this.text.isLineNumber(page, { text: line.text, rect: line.rects[0] }))) this.events.onText(line)
   }
 
   /** The highlight under the pointer; the shortest one where several overlap. */
@@ -186,26 +197,6 @@ export class PaperViewer {
       if (distance <= CLICK_REACH && (!nearest || distance < nearest.distance)) nearest = { distance, node, box }
     }
     return nearest && { page, text: nearest.node.data, rects: [this.toPoints(view, nearest.box)] }
-  }
-
-  private rulersOf(page: number): Promise<Ruler[]> {
-    let rulers = this.rulers.get(page)
-    if (!rulers) {
-      rulers = this.textBoxes(page).then(findRulers)
-      this.rulers.set(page, rulers)
-    }
-    return rulers
-  }
-
-  private async textBoxes(pageNumber: number): Promise<TextBox[]> {
-    const page = await this.document!.getPage(pageNumber)
-    const [x0, , , y1] = page.view
-    const { items } = await page.getTextContent()
-    return items.flatMap((item) => {
-      if (!('str' in item) || !item.str.trim()) return []
-      const [, , , , x, baseline] = item.transform as number[]
-      return [{ text: item.str, rect: [x - x0, y1 - baseline - item.height, item.width, item.height] as Rect }]
-    })
   }
 
   /** Where a page area currently is, in the container's scroll coordinates. */
@@ -339,7 +330,7 @@ export class PaperViewer {
     if (!selection || selection.isCollapsed || !this.container.contains(selection.anchorNode)) return null
     const range = selection.getRangeAt(0)
 
-    let fragments: Fragment[] = []
+    const fragments: Fragment[] = []
     let offset = 0
     for (let page = 1; page <= this.viewer.pagesCount; page++) {
       const view = this.view(page)
@@ -360,37 +351,7 @@ export class PaperViewer {
         position += node.length
       }
     }
-    const pages = new Set(fragments.map((fragment) => fragment.page))
-    // Line numbers in the margin get selected along with the text between them.
-    const rulers = new Map(await Promise.all([...pages].map(async (page) => [page, await this.rulersOf(page)] as const)))
-    fragments = fragments.filter((fragment) => !isLineNumber(rulers.get(fragment.page)!, fragment))
-    if (pages.size > 1) fragments = await this.withoutRunningText(fragments, [...pages])
-    return group(fragments, offset)
-  }
-
-  /** A sentence that continues on the next page is selected together with the footer and header in between. */
-  private async withoutRunningText(fragments: Fragment[], pages: number[]): Promise<Fragment[]> {
-    const running = new Map<number, number[]>()
-    for (const page of pages) {
-      const own = await this.printedLines(page)
-      const nearby = [page - 2, page - 1, page + 1, page + 2].filter((n) => n >= 1 && n <= this.viewer.pagesCount)
-      const others = new Set((await Promise.all(nearby.map((n) => this.printedLines(n)))).flatMap((l) => [...l.keys()]))
-      // The same words at the same height on a nearby page, page numbers aside, are not part of the text.
-      running.set(page, [...own].filter(([key]) => others.has(key)).map(([, y]) => y))
-    }
-    return fragments.filter(({ page, rect }) => !running.get(page)!.some((y) => y >= rect[1] && y <= rect[1] + rect[3]))
-  }
-
-  private async printedLines(pageNumber: number): Promise<Map<string, number>> {
-    const page = await this.document!.getPage(pageNumber)
-    const { items } = await page.getTextContent()
-    const rows = new Map<number, string>()
-    for (const item of items) {
-      if (!('str' in item) || !item.str.trim()) continue
-      const y = Math.round(page.view[3] - item.transform[5])
-      rows.set(y, (rows.get(y) ?? '') + item.str)
-    }
-    return new Map([...rows].map(([y, text]) => [`${y}|${text.replace(/\s+/g, '').replace(/\d+/g, '#')}`, y]))
+    return group(await this.text.bodyOf(fragments), offset)
   }
 }
 
@@ -399,32 +360,4 @@ function textNodes(root: Node): Text[] {
   const nodes: Text[] = []
   while (walker.nextNode()) nodes.push(walker.currentNode as Text)
   return nodes
-}
-
-/** Gathers fragments into printed lines, with one rectangle for each unbroken stretch of a line. */
-function group(fragments: Fragment[], offset: number): Selected | null {
-  const lines: PrintedLine[] = []
-  for (const { page, text, rect } of fragments) {
-    const line = lines.at(-1)
-    if (!text.trim()) {
-      if (line) line.text += text
-      continue
-    }
-    const [x, y, width, height] = rect
-    const [px, py, pw, ph] = line?.rects.at(-1) ?? rect
-    const overlap = Math.min(py + ph, y + height) - Math.max(py, y)
-    const gap = x - (px + pw)
-    if (!line || line.page !== page || overlap <= 0.3 * Math.min(height, ph) || gap <= -height) {
-      lines.push({ page, text, rects: [rect] })
-      continue
-    }
-    line.text += text
-    if (gap < 1.5 * height) {
-      const top = Math.min(py, y)
-      line.rects[line.rects.length - 1] = [px, top, Math.max(px + pw, x + width) - px, Math.max(py + ph, y + height) - top]
-    } else {
-      line.rects.push(rect)
-    }
-  }
-  return lines.length ? { page: lines[0].page, offset, lines } : null
 }

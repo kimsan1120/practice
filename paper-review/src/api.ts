@@ -1,4 +1,4 @@
-import type { Feedback, Legend, LocateResponse, PrintedLine, Project, ProjectSummary } from '../shared/types.ts'
+import type { BuildSummary, Feedback, FolderBuild, Legend, LocateResponse, PrintedLine, Project, ProjectSummary } from '../shared/types.ts'
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -9,7 +9,7 @@ export class ApiError extends Error {
 async function request(path: string, init?: RequestInit): Promise<Response> {
   let response: Response
   try {
-    response = await fetch(`/api/projects${path}`, init)
+    response = await fetch(`/api/${path}`, init)
   } catch {
     throw new ApiError('서버에 연결할 수 없습니다.', 0)
   }
@@ -26,34 +26,39 @@ const json = (method: string, body: unknown): RequestInit => ({
 
 export const pdfUrl = (id: string) => `/api/projects/${id}/pdf`
 
-export const listProjects = async (): Promise<ProjectSummary[]> => (await request('')).json()
+export const listProjects = async (): Promise<ProjectSummary[]> => (await request('projects')).json()
 
-export const getProject = async (id: string): Promise<Project> => (await request(`/${id}`)).json()
+export const getProject = async (id: string): Promise<Project> => (await request(`projects/${id}`)).json()
 
-export const uploadProject = async (file: File): Promise<Project> =>
+/** `folder` is given for the contents of a paper folder, which make one version of that paper. */
+export const uploadProject = async (name: string, zip: Blob, folder?: FolderBuild): Promise<Project> =>
   (
-    await request(`?name=${encodeURIComponent(file.name)}`, {
+    await request(`projects?${new URLSearchParams({ name, ...(folder && { folder: folder.key, digest: folder.digest }) })}`, {
       method: 'POST',
       headers: { 'content-type': 'application/zip' },
-      body: file,
+      body: zip,
     })
   ).json()
 
-export const deleteProject = async (id: string) => void (await request(`/${id}`, { method: 'DELETE' }))
+export const listBuilds = async (key: string): Promise<BuildSummary[]> => (await request(`folders/${key}`)).json()
+
+export const deleteBuilds = async (key: string) => void (await request(`folders/${key}`, { method: 'DELETE' }))
+
+export const deleteProject = async (id: string) => void (await request(`projects/${id}`, { method: 'DELETE' }))
 
 export const compileProject = async (id: string): Promise<Project> =>
-  (await request(`/${id}/compile`, { method: 'POST' })).json()
+  (await request(`projects/${id}/compile`, { method: 'POST' })).json()
 
 export const locate = async (id: string, lines: PrintedLine[]): Promise<LocateResponse> =>
-  (await request(`/${id}/locate`, json('POST', lines))).json()
+  (await request(`projects/${id}/locate`, json('POST', lines))).json()
 
 // With `keepalive` a request outlives the page, for saves made while the tab is closing.
 
 export const saveLegend = async (id: string, { labels, colors }: Legend, keepalive = false) =>
-  void (await request(`/${id}/legend`, { ...json('PUT', { labels, colors }), keepalive }))
+  void (await request(`projects/${id}/legend`, { ...json('PUT', { labels, colors }), keepalive }))
 
 export const saveFeedback = async (id: string, feedback: Feedback, keepalive = false) =>
-  void (await request(`/${id}/feedbacks/${feedback.id}`, { ...json('PUT', feedback), keepalive }))
+  void (await request(`projects/${id}/feedbacks/${feedback.id}`, { ...json('PUT', feedback), keepalive }))
 
 export const deleteFeedback = async (id: string, feedbackId: string, keepalive = false) =>
-  void (await request(`/${id}/feedbacks/${feedbackId}`, { method: 'DELETE', keepalive }))
+  void (await request(`projects/${id}/feedbacks/${feedbackId}`, { method: 'DELETE', keepalive }))

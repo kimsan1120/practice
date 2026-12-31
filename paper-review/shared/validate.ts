@@ -1,7 +1,7 @@
 import {
   COLORS, DEFAULT_COLORS, DEFAULT_LABELS, PALETTE,
-  type Colors, type Feedback, type Labels, type Legend, type Mark, type PageRects, type PrintedLine, type Rect,
-} from '../shared/types.ts'
+  type Colors, type Context, type Feedback, type FolderBuild, type Labels, type Legend, type Mark, type PageRects, type PrintedLine, type Rect,
+} from './types.ts'
 
 type Json = Record<string, unknown>
 
@@ -34,7 +34,7 @@ export function parseLegend(body: unknown): Legend {
 
 export function parseFeedback(body: unknown): Feedback | null {
   if (!isObject(body) || !isObject(body.anchor) || !isObject(body.source)) return null
-  const { id, mark, text, comment, highlightDeleted } = body
+  const { id, mark, text, comment, highlightDeleted, context, outdated } = body
   const { page, offset, areas } = body.anchor
   const { file, lineStart, lineEnd } = body.source
   if (typeof id !== 'string' || typeof text !== 'string' || typeof comment !== 'string') return null
@@ -45,5 +45,15 @@ export function parseFeedback(body: unknown): Feedback | null {
     id, mark: mark as Mark, text, comment, highlightDeleted,
     anchor: { page, offset, areas } as Feedback['anchor'],
     source: { file, lineStart, lineEnd } as Feedback['source'],
+    ...(isContext(context) && { context: { before: context.before, after: context.after } }),
+    ...(isObject(outdated) && { outdated: { now: typeof outdated.now === 'string' ? outdated.now : null } }),
   }
 }
+
+const isContext = (value: unknown): value is Context & Json =>
+  isObject(value) && typeof value.before === 'string' && typeof value.after === 'string'
+
+export const isFolderKey = (key: unknown): key is string => typeof key === 'string' && /^[0-9a-f-]{36}$/.test(key)
+
+export const parseFolderBuild = ({ folder, digest }: Json): FolderBuild | null =>
+  isFolderKey(folder) && typeof digest === 'string' && /^[0-9a-f]{64}$/.test(digest) ? { key: folder, digest } : null
