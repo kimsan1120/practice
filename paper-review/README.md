@@ -12,6 +12,9 @@ AI나 사람이 원본을 고치면 다시 컴파일해 이어서 검토합니�
 docker compose up -d --build
 ```
 
+macOS에서 `additional privileges requested`라는 오류가 나면 경로에 한글이 있는 것입니다. 앱 폴더를 홈 폴더처럼 경로에 한글이 없는 곳으로
+옮기고 다시 실행합니다. 논문 폴더의 경로에는 한글이 있어도 됩니다.
+
 이후에는 Docker Desktop이 켜져 있으면 언제든 http://localhost:47318 로 접속합니다. 새 버전으로 바꿀 때만 같은 명령을 다시 실행합니다.
 
 처음 Compile을 누를 때 LaTeX 환경(TeX Live, 내려받기 약 3GB, 디스크 약 10GB)을 한 번 내려받습니다.
