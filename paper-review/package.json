@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "tsx server/index.ts",
     "exe": "npm run build && node scripts/build-exe.mjs",
+    "mac": "npm run build && node scripts/build-mac.mjs",
     "test": "vitest run"
   },
   "dependencies": {

@@ -3,61 +3,30 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { build } from 'esbuild'
 import { inject } from 'postject'
+import { bundleServer, download, NODE_RELEASE, nodeChecksum, root, webFiles } from './bundle.mjs'
 
-const root = path.resolve(import.meta.dirname, '..')
 const work = path.join(root, 'release/build')
 const exe = path.join(root, 'release/PaperReview.exe')
 fs.mkdirSync(work, { recursive: true })
 
-// 1. The server as a single script.
 const main = path.join(work, 'server.cjs')
-await build({
-  entryPoints: [path.join(root, 'server/index.ts')],
-  outfile: main,
-  bundle: true,
-  platform: 'node',
-  target: 'node22',
-  format: 'cjs',
-  logOverride: { 'empty-import-meta': 'silent' }, // only read when running from the source folder
-})
-
-// 2. Everything the browser loads.
-const assets = {}
-const collect = (dir, prefix) => {
-  for (const entry of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue
-    const file = path.join(entry.parentPath, entry.name)
-    assets[prefix + path.relative(dir, file).split(path.sep).join('/')] = file
-  }
-}
-collect(path.join(root, 'dist'), '')
-for (const folder of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
-  collect(path.join(root, 'node_modules/pdfjs-dist', folder), `pdfjs/${folder}/`)
-}
+await bundleServer(main)
 
 const blob = path.join(work, 'app.blob')
 const config = path.join(work, 'sea.json')
-fs.writeFileSync(config, JSON.stringify({ main, output: blob, assets, disableExperimentalSEAWarning: true }))
+fs.writeFileSync(config, JSON.stringify({ main, output: blob, assets: webFiles(), disableExperimentalSEAWarning: true }))
 execFileSync(process.execPath, ['--experimental-sea-config', config], { stdio: 'inherit' })
 
-// 3. Node.js for Windows, in the same version that made the blob, checked against the published checksum.
-const release = `https://nodejs.org/dist/${process.version}`
+// Node.js for Windows, in the same version that made the blob.
 const node = path.join(work, `node-${process.version}.exe`)
-const download = async (url) => {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`${url}: ${response.status}`)
-  return Buffer.from(await response.arrayBuffer())
-}
 if (!fs.existsSync(node)) {
-  const [binary, sums] = await Promise.all([download(`${release}/win-x64/node.exe`), download(`${release}/SHASUMS256.txt`)])
-  const expected = /^(\w{64})\s+win-x64\/node\.exe$/m.exec(sums.toString())?.[1]
-  if (createHash('sha256').update(binary).digest('hex') !== expected) throw new Error('node.exe checksum mismatch')
+  const [binary, checksum] = await Promise.all([download(`${NODE_RELEASE}/win-x64/node.exe`), nodeChecksum()])
+  if (createHash('sha256').update(binary).digest('hex') !== checksum('win-x64/node.exe')) throw new Error('node.exe checksum mismatch')
   fs.writeFileSync(node, binary)
 }
 
-// 4. Put them together. Node's own signature no longer matches the changed file, so it is taken off first.
+// Put them together. Node's own signature no longer matches the changed file, so it is taken off first.
 fs.writeFileSync(exe, withoutSignature(fs.readFileSync(node)))
 await inject(exe, 'NODE_SEA_BLOB', fs.readFileSync(blob), {
   sentinelFuse: 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2',

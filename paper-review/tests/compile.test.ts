@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { expect, test } from 'vitest'
-import { compile, CompileError, detectEngine, findMainFile, TEX_IMAGE } from '../server/compile.ts'
+import { compile, detectEngine, findMainFile } from '../server/compile.ts'
+import { TEX_IMAGE } from '../server/docker.ts'
+import { CompileError } from '../server/latex.ts'
 
 const doc = (body = '') => `\\documentclass{article}\n${body}\n\\begin{document}\nx\n\\end{document}`
 
@@ -28,7 +30,8 @@ test('infers the engine', () => {
   expect(engine(doc(), '$pdf_mode = 5;')).toBe('pdfxe')
 })
 
-const hasImage = (() => {
+const hasLatex = (() => {
+  if (process.env.TEX_BIN) return true
   try {
     execFileSync('docker', ['image', 'inspect', TEX_IMAGE], { stdio: 'ignore' })
     return true
@@ -37,7 +40,7 @@ const hasImage = (() => {
   }
 })()
 
-test.skipIf(!hasImage)('compiles a project in the container', { timeout: 120_000 }, async () => {
+test.skipIf(!hasLatex)('compiles a project', { timeout: 120_000 }, async () => {
   const fixture = path.join(import.meta.dirname, 'fixtures/paper')
   const { pdf, synctex } = await compile(fixture, 'main.tex', 'pdf')
   expect(pdf.subarray(0, 5).toString()).toBe('%PDF-')

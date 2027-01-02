@@ -6,7 +6,8 @@ import {
   DEFAULT_COLORS, DEFAULT_LABELS, isBusy,
   type BuildSummary, type Feedback, type FolderBuild, type Legend, type Project, type ProjectSummary,
 } from '../shared/types.ts'
-import { COMPILE_ROOT, CompileError, compile, detectEngine, findMainFile, prepareImage } from './compile.ts'
+import { compile, detectEngine, findMainFile, prepareLatex } from './compile.ts'
+import { COMPILE_ROOT, CompileError } from './latex.ts'
 import { Paper } from './paper.ts'
 import { parseSyncTex } from './synctex.ts'
 import { extractZip, ZipError } from './zip.ts'
@@ -148,7 +149,7 @@ export class Store {
       .flatMap((dir) => [path.join(dir, 'latexmkrc'), path.join(dir, '.latexmkrc')])
       .find((file) => fs.existsSync(file))
     const engine = detectEngine(mainFile, readSources(sourceDir, /\.(tex|sty|cls)$/i), rc && fs.readFileSync(rc, 'utf8'))
-    await prepareImage(() => this.update(id, (p) => void (p.status = 'downloading')))
+    await prepareLatex(() => this.update(id, (p) => void (p.status = 'downloading')))
     this.update(id, (p) => void (p.status = 'compiling'))
     const { pdf, synctex } = await compile(sourceDir, mainFile, engine)
     fs.writeFileSync(this.pdfPath(id), pdf)
