@@ -12,8 +12,8 @@ AI나 사람이 원본을 고치면 다시 컴파일해 이어서 검토합니�
 Docker가 필요 없습니다. `PaperReview-mac.zip`의 압축을 풀고, 처음 한 번만 터미널에 `bash`와 띄어쓰기 한 칸을 입력한 뒤
 `PaperReview.command`를 터미널 창으로 끌어다 놓고 Enter를 누릅니다. 다음부터는 이 파일을 더블클릭합니다.
 
-처음에는 LaTeX 환경(TeX Live, 내려받기 약 1.8GB, 디스크 약 5GB)과 Node.js를 `~/Library/PaperReview`에 받습니다. 중간에 끊기면 다시
-실행했을 때 이어서 받습니다. 전체 MacTeX이 설치되어 있으면 그것을 씁니다. 그 뒤로는 인터넷 없이 동작합니다.
+처음에는 LaTeX 환경(TeX Live, 내려받기 약 1.9GB, 설치 후 약 5.3GB)과 Node.js를 `~/Library/PaperReview`에 받습니다. 설치하는 동안에는
+빈 공간이 약 8GB 필요합니다. 중간에 끊기면 다시 실행했을 때 이어서 받습니다. 전체 MacTeX이 설치되어 있으면 그것을 씁니다. 그 뒤로는 인터넷 없이 동작합니다.
 
 함께 뜨는 터미널 창을 닫으면 종료됩니다. 지우려면 앱 폴더와 `~/Library/PaperReview`를 삭제합니다.
 
