@@ -3,30 +3,42 @@
 논문 폴더의 TEX를 컴파일해 PDF 위에서 피드백을 작성하고, TEX 파일별로 정리된 `feedback.md`를 그 폴더에 저장하는 웹 앱입니다.
 AI나 사람이 원본을 고치면 다시 컴파일해 이어서 검토합니다.
 
-## 실행 (macOS, Windows)
+## 실행
 
-[Docker Desktop](https://www.docker.com/products/docker-desktop/)만 있으면 됩니다. 설치하고 켠 다음, 터미널(Windows는 PowerShell)로
-이 폴더에 들어가 한 번 실행합니다.
+논문 폴더를 여는 기능은 **Chrome이나 Edge**에서만 됩니다. Safari와 Firefox에서는 ZIP으로만 시작할 수 있습니다.
+
+### macOS
+
+Docker가 필요 없습니다. `PaperReview-mac.zip`의 압축을 풀고, 처음 한 번만 터미널에 `bash`와 띄어쓰기 한 칸을 입력한 뒤
+`PaperReview.command`를 터미널 창으로 끌어다 놓고 Enter를 누릅니다. 다음부터는 이 파일을 더블클릭합니다.
+
+처음에는 LaTeX 환경(TeX Live, 내려받기 약 1.8GB, 디스크 약 5GB)과 Node.js를 `~/Library/PaperReview`에 받습니다. 중간에 끊기면 다시
+실행했을 때 이어서 받습니다. 전체 MacTeX이 설치되어 있으면 그것을 씁니다. 그 뒤로는 인터넷 없이 동작합니다.
+
+함께 뜨는 터미널 창을 닫으면 종료됩니다. 지우려면 앱 폴더와 `~/Library/PaperReview`를 삭제합니다.
+
+EPS 그림을 pdfLaTeX으로 컴파일하려면 Ghostscript가 따로 필요합니다(`brew install ghostscript`). PDF, PNG, JPG 그림에는 필요 없습니다.
+
+### Windows
+
+[Docker Desktop](https://www.docker.com/products/docker-desktop/)을 설치하고 켠 다음 `PaperReview.exe`를 더블클릭합니다. 함께 뜨는
+검은 창을 닫으면 종료됩니다. 서명하지 않은 파일이라 Windows가 경고하면 **추가 정보 → 실행**을 누릅니다.
+
+처음 Compile을 누를 때 LaTeX 환경(내려받기 약 3GB, 디스크 약 10GB)을 한 번 내려받습니다.
+
+### Docker로 실행하기 (macOS, Windows, Linux)
+
+Docker Desktop을 켜고 이 폴더에서 한 번 실행합니다. 이후에는 Docker Desktop이 켜져 있으면 언제든 http://localhost:47318 로 접속합니다.
+새 버전으로 바꿀 때만 같은 명령을 다시 실행합니다.
 
 ```bash
 docker compose up -d --build
 ```
 
-macOS에서 `additional privileges requested`라는 오류가 나면 경로에 한글이 있는 것입니다. 앱 폴더를 홈 폴더처럼 경로에 한글이 없는 곳으로
-옮기고 다시 실행합니다. 논문 폴더의 경로에는 한글이 있어도 됩니다.
+macOS에서 `additional privileges requested`라는 오류가 나면 경로에 한글이 있는 것입니다. 앱 폴더를 경로에 한글이 없는 곳으로 옮기고
+다시 실행합니다. 논문 폴더의 경로에는 한글이 있어도 됩니다.
 
-이후에는 Docker Desktop이 켜져 있으면 언제든 http://localhost:47318 로 접속합니다. 새 버전으로 바꿀 때만 같은 명령을 다시 실행합니다.
-
-처음 Compile을 누를 때 LaTeX 환경(TeX Live, 내려받기 약 3GB, 디스크 약 10GB)을 한 번 내려받습니다.
-
-논문 폴더를 여는 기능은 **Chrome이나 Edge**에서만 됩니다. Safari와 Firefox에서는 ZIP으로만 시작할 수 있습니다.
-
-### Windows용 exe
-
-명령 없이 `PaperReview.exe`를 더블클릭해 쓸 수도 있습니다. Docker Desktop은 똑같이 켜져 있어야 하고, 함께 뜨는 검은 창을 닫으면
-종료됩니다. 서명하지 않은 파일이라 Windows가 경고하면 **추가 정보 → 실행**을 누릅니다.
-
-웹 앱과 같은 주소를 쓰므로 동시에 켤 수 없습니다.
+세 가지 모두 같은 주소를 쓰므로 한 번에 하나만 켭니다.
 
 ## 논문 폴더로 검토하기
 
@@ -84,9 +96,14 @@ ZIP 프로젝트는 홈 폴더의 `Paper Review`에, exe에서는 `%LOCALAPPDATA
 
 ## 컴파일 격리
 
-LaTeX은 프로그램을 실행하고 파일을 읽을 수 있으므로, 업로드한 프로젝트는 매번 새 Docker 컨테이너에서만 컴파일합니다.
-네트워크와 권한이 없고, 이 컴퓨터의 파일 대신 프로젝트의 사본만 받으며, 메모리·프로세스 수·시간(240초)이 제한됩니다.
-Docker가 없으면 컴파일하지 않습니다. 컨테이너를 만드는 것은 앱뿐이고, 컴파일 컨테이너는 Docker에 접근할 수 없습니다.
+LaTeX은 프로그램을 실행하고 파일을 읽을 수 있으므로, 논문은 항상 격리된 곳에서 사본으로 컴파일합니다.
+
+- **Docker**: 매번 새 컨테이너를 씁니다. 네트워크와 권한이 없고, 이 컴퓨터의 파일을 볼 수 없으며, 메모리(3GB)·프로세스 수·시간(240초)이
+  제한됩니다. 컨테이너를 만드는 것은 앱뿐이고, 컴파일 컨테이너는 Docker에 접근할 수 없습니다.
+- **macOS 앱**: macOS의 샌드박스(`sandbox-exec`)를 씁니다. 네트워크와 다른 앱에 접근할 수 없고, LaTeX와 논문 사본 말고는 이 Mac의 파일을
+  읽거나 쓸 수 없으며, 시간(240초)이 제한됩니다. 메모리는 제한하지 않습니다.
+
+둘 다 쓸 수 없으면 컴파일하지 않습니다.
 
 서버는 이 컴퓨터에서만 접속할 수 있습니다(`127.0.0.1`). 로그인 기능이 없으므로 `HOST`를 바꿔 외부에 공개하지 마세요.
 
@@ -120,6 +137,7 @@ npm start
 | `npm run dev` | 개발 서버 |
 | `npm test` | 테스트 |
 | `npm run exe` | `release/PaperReview.exe` 만들기 |
+| `npm run mac` | `release/PaperReview-mac.zip` 만들기 |
 
 | 환경 변수 | 기본값 | |
 | --- | --- | --- |
@@ -127,3 +145,4 @@ npm start
 | `HOST` | `127.0.0.1` | 접속을 받을 주소 |
 | `DATA_DIR` | `data` | 프로젝트 저장 위치 |
 | `TEX_IMAGE` | `texlive/texlive:latest` | 컴파일에 쓸 TeX Live 이미지 |
+| `TEX_BIN` | | macOS에서 Docker 대신 쓸 TeX Live의 프로그램 폴더 |
