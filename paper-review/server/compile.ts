@@ -2,7 +2,7 @@ import path from 'node:path'
 import { dockerLatex } from './docker.ts'
 import { CompileError, type Engine } from './latex.ts'
 import { macLatex } from './mac.ts'
-import { stripComments } from './tex.ts'
+import { stripComments } from '../shared/tex.ts'
 
 /** PaperReview.command brings its own TeX Live and says where it is. Everywhere else LaTeX comes from Docker. */
 const latex = process.env.TEX_BIN ? macLatex(process.env.TEX_BIN) : dockerLatex

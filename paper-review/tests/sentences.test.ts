@@ -54,6 +54,15 @@ test('is not misled by a copy of the sentence with one of the same neighbours', 
   expect(search(version)).toBe(condense('Something else entirely.'))
 })
 
+test('is not misled by a copy of the whole paragraph', () => {
+  const paper = [...PAPER, 'In the appendix we repeat this.', ...PAPER.slice(1, 4), 'The end.']
+  const before = text(paper)
+  const start = before.indexOf(SENTENCE)
+  const now = text(paper.with(2, 'Authors have to locate each passage themselves.'))
+  const range = findAgain(now, [SENTENCE], contextOf(before, start, start + SENTENCE.length))!
+  expect(now.slice(...range)).toBe(condense('Authors have to locate each passage themselves.'))
+})
+
 test('follows a single sentence that was moved to another place', () => {
   expect(search(edited((s) => s.push(...s.splice(2, 1))))).toBe(SENTENCE)
 })

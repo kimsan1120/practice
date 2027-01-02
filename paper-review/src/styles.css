@@ -20,6 +20,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 body {
   word-break: keep-all;
   margin: 0;
@@ -333,7 +337,7 @@ button.large {
 
 .review {
   display: grid;
-  grid-template: auto minmax(0, 1fr) auto / clamp(480px, 38%, 620px) minmax(0, 1fr);
+  grid-template: auto minmax(0, 1fr) auto / min(var(--left, clamp(480px, 38%, 620px)), 100% - 320px) auto minmax(0, 1fr);
   height: 100vh;
 }
 
@@ -408,18 +412,77 @@ button.large {
   flex: none;
 }
 
-/* Left: TEX files and their feedback */
+/* Left: TEX files, and their feedback, their source or both */
 
 .panel {
   display: grid;
-  grid-template-columns: 172px minmax(0, 1fr);
+  grid-template-columns: clamp(104px, 34%, 172px) minmax(0, 1fr);
   min-height: 0;
+}
+
+.panel[data-files='false'] {
+  grid-template-columns: 14px minmax(0, 1fr);
+}
+
+.files {
+  position: relative;
+  min-height: 0;
+  border-right: 1px solid var(--line);
 }
 
 .panel nav {
   overflow-y: auto;
+  height: 100%;
   padding: 12px 8px;
-  border-right: 1px solid var(--line);
+}
+
+/* A list without a place of its own waits behind the left edge, and comes out over what is next to it. */
+.files[data-pinned='false'] {
+  z-index: 15;
+}
+
+.files[data-pinned='false']::before {
+  content: '';
+  position: absolute;
+  top: calc(50% - 20px);
+  left: 5px;
+  width: 3px;
+  height: 40px;
+  border-radius: 2px;
+  background: #b4bbc8;
+}
+
+.files[data-pinned='false'] nav {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 200px;
+  background: var(--panel);
+  box-shadow: 4px 0 20px rgb(29 36 51 / 0.22);
+  visibility: hidden;
+  transform: translateX(-100%);
+  transition: transform 0.15s, visibility 0.15s;
+  transition-delay: 0.15s; /* only for leaving, so that a slip of the pointer does not close it */
+}
+
+.files[data-pinned='false']:hover nav {
+  visibility: visible;
+  transform: none;
+  transition-delay: 0s;
+}
+
+.toggle-files {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  margin-left: -6px;
+  padding: 0 8px;
+  border-color: transparent;
+  color: var(--ink-soft);
+}
+
+.toggle-files[aria-pressed='true'] {
+  color: var(--ink);
 }
 
 .panel nav button {
@@ -451,6 +514,129 @@ button.large {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   opacity: 0.7;
+}
+
+.work,
+.stack,
+.tex {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.modes {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.modes button {
+  flex: 1;
+  padding: 5px 4px;
+  border-color: transparent;
+  background: none;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.modes button:hover {
+  background: #e9ecf1;
+}
+
+.modes button[aria-pressed='true'] {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.stack {
+  flex: 1;
+}
+
+.stack[data-top='source'] {
+  flex-direction: column-reverse;
+}
+
+.stack > .cards,
+.stack > .tex {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.stack[data-mode='both'][data-top='feedback'] > .cards,
+.stack[data-mode='both'][data-top='source'] > .tex {
+  flex: 0 0 var(--split);
+}
+
+.divider {
+  position: relative;
+  flex: none;
+  background: var(--line);
+  touch-action: none;
+}
+
+.divider[aria-orientation='vertical'] {
+  width: 5px;
+  cursor: col-resize;
+}
+
+.divider[aria-orientation='horizontal'] {
+  height: 5px;
+  cursor: row-resize;
+}
+
+.divider:hover,
+.divider:focus-visible {
+  outline: 0;
+  background: var(--focus);
+}
+
+.source {
+  flex: 1;
+  min-height: 0;
+  background: var(--surface);
+}
+
+.source .cm-editor {
+  height: 100%;
+  outline: 0;
+}
+
+.source .cm-scroller {
+  font: 13px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, 'Apple SD Gothic Neo', 'Malgun Gothic', monospace;
+}
+
+.source .cm-gutters {
+  border: 0;
+  background: var(--surface);
+  color: #8b93a3;
+}
+
+.source .cm-activeLine,
+.source .cm-activeLineGutter {
+  background: rgb(29 36 51 / 0.05);
+}
+
+/* The sentence that was selected in the paper. */
+.source .place {
+  padding: 1px 0;
+  background: #cfe0ff;
+  box-shadow: 0 2px 0 var(--focus);
+}
+
+.tex .notice {
+  display: flex;
+  flex-wrap: wrap;
+  flex: none;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.tex .notice p {
+  flex: 1 0 100%;
 }
 
 .cards {
@@ -707,8 +893,8 @@ button.large {
   z-index: 10;
   display: grid;
   gap: 8px;
-  width: 248px;
-  padding: 12px;
+  width: 236px;
+  padding: 10px;
   border-radius: 10px;
   background: var(--surface);
   box-shadow: 0 6px 24px rgb(29 36 51 / 0.28);
@@ -881,10 +1067,18 @@ button.entry[aria-expanded='true'] {
   .panel {
     border-bottom: 1px solid var(--line);
   }
+
+  .review > .divider {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .highlights div {
     animation: none !important;
+  }
+
+  .files nav {
+    transition: none !important;
   }
 }

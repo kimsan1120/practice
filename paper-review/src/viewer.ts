@@ -98,7 +98,7 @@ export class PaperViewer {
     eventBus.on('pagerendered', ({ pageNumber }: { pageNumber: number }) => this.draw(pageNumber))
     eventBus.on('textlayerrendered', ({ pageNumber }: { pageNumber: number }) => this.linkHeadings(pageNumber))
 
-    this.resizer = new ResizeObserver(() => this.fit())
+    this.resizer = new ResizeObserver(() => this.rescale())
     this.resizer.observe(container)
 
     container.addEventListener('pointerdown', () => (this.dragging = true), { signal })
@@ -220,8 +220,12 @@ export class PaperViewer {
   /** The size of the paper: 1 fills the width of the pane. */
   setZoom(zoom: number) {
     this.zoom = zoom
+    this.rescale()
+  }
+
+  private rescale() {
     const scale = this.targetScale()
-    if (!scale) return
+    if (!scale || scale === this.viewer.currentScale) return this.events.onLayout()
     // What is in the middle of the pane stays there.
     const { container } = this
     const middle = container.scrollTop + container.clientHeight / 2

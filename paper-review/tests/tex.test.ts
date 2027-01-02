@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { findInSource, findSections, indexSource, joinLines } from '../server/tex.ts'
+import { findInSource, findSections, indexSource, joinLines } from '../shared/tex.ts'
 import { condense, isHeadingText } from '../shared/text.ts'
 
 test('joins printed lines the way the source spells them', () => {

@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { exportMarkdown, feedbacksOf } from '../shared/feedback.ts'
 import type { Version } from '../shared/review.ts'
 import type { Feedback, Legend, LocateResponse, Mark, PrintedLine, Project, Status } from '../shared/types.ts'
 import { deleteFeedback, locate, pdfUrl, saveFeedback, saveLegend } from './api.ts'
 import { TYPING_PAUSE, useAutosave, type SaveState } from './autosave.ts'
-import { FeedbackPanel } from './FeedbackPanel.tsx'
+import { Divider } from './Divider.tsx'
+import { FeedbackPanel, FileList } from './FeedbackPanel.tsx'
 import { describe, FEEDBACK_FILE, moveTo, type Build, type PaperFolder } from './folder.ts'
 import { colorVariables, LegendBar } from './Legend.tsx'
+import { useLayout, type Mode } from './layout.ts'
 import { SelectionMenu } from './SelectionMenu.tsx'
+import { TexEditor, type Spot } from './TexEditor.tsx'
 import type { Selected } from './paperText.ts'
 import { PaperViewer, type Highlight, type Position } from './viewer.ts'
 import { savedZoom, ZoomControl } from './ZoomControl.tsx'
@@ -19,13 +22,28 @@ const BUILD_TEXT: Partial<Record<Status, string>> = { downloading: 'LaTeX 환경
 const SWITCH_PAUSE = 300 // milliseconds of doing nothing before a new PDF replaces the old one
 const CHECK_INTERVAL = 3000 // between looks at the paper folder
 
+// The least space, in pixels, that dragging leaves for each side, and the least share of the height.
+const MIN_LEFT = 340
+const MIN_PAPER = 320
+const MIN_SHARE = 0.15
+
+const MODES: { mode: Mode; name: string }[] = [
+  { mode: 'feedback', name: '하이라이트' },
+  { mode: 'source', name: '수정' },
+  { mode: 'both', name: '둘 다' },
+]
+
+const clamp = (value: number, min: number, max: number) => Math.max(Math.min(value, max), min)
+
 const newId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 
-/** A selection that has not been confirmed. `located` arrives a moment later, with its place in the TEX source. */
+/** A selection that nothing has been done with yet. `located` arrives a moment later, with its place in the TEX source. */
 interface Draft {
   selected: Selected
+  /** What has been chosen: a mark, or to edit the source. It happens as soon as the place is known. */
   mark: Mark | null
+  edit: boolean
   located: LocateResponse | null
   error: string
 }
@@ -58,7 +76,10 @@ export function Review({ project, source, onLeave }: Props) {
   const loaded = loadedId === projectId
   const [loadError, setLoadError] = useState('')
   const [, relayout] = useState(0)
-  const { saveState, save } = useAutosave()
+  const { saveState, save, settle } = useAutosave()
+  const [layout, changeLayout] = useLayout()
+  const mode = folder ? layout.mode : 'feedback'
+  const [spot, setSpot] = useState<Spot | null>(null)
 
   const container = useRef<HTMLDivElement>(null)
   const viewer = useRef<PaperViewer | null>(null)
@@ -77,7 +98,7 @@ export function Review({ project, source, onLeave }: Props) {
 
   const onSelect = (selected: Selected | null) => {
     if (selected) {
-      setDraft({ selected, mark: retarget?.mark ?? null, located: null, error: '' })
+      setDraft({ selected, mark: retarget?.mark ?? null, edit: false, located: null, error: '' })
       const update = (change: Partial<Draft>) =>
         setDraft((current) => (current?.selected === selected ? { ...current, ...change } : current))
       locate(projectId, selected.lines).then(
@@ -85,8 +106,13 @@ export function Review({ project, source, onLeave }: Props) {
         (reason: Error) => update({ error: reason.message }),
       )
     }
-    // A plain click drops a bare selection, but not one that already has a colour waiting to be confirmed.
-    else setDraft((current) => (current?.mark && !retarget ? current : null))
+    // A plain click drops the selection, unless something has been chosen that is about to happen.
+    else setDraft((current) => ((current?.mark || current?.edit) && !current.error ? current : null))
+  }
+
+  /** Shows the sentence of a feedback in the editor, if that is open. */
+  const showSource = ({ source, text, outdated }: Feedback) => {
+    if (outdated?.now !== null) setSpot({ projectId, source, text: outdated?.now || text, focus: false })
   }
 
   /** Clicking a highlight brings up its feedback, and clicking other text the file it is written in. */
@@ -95,11 +121,15 @@ export function Review({ project, source, onLeave }: Props) {
     if (!feedback || draft || retarget) return
     setActiveFile(feedback.source.file)
     setActiveId(id)
+    showSource(feedback)
   }
   const onText = (line: PrintedLine) => {
     if (draft || retarget) return
     locate(projectId, [line]).then(
-      ({ source }) => source.file !== activeFile && showFile(source.file),
+      ({ source, text }) => {
+        if (source.file !== activeFile) showFile(source.file)
+        setSpot({ projectId, source, text, focus: false })
+      },
       () => {}, // nothing was asked for that could fail visibly
     )
   }
@@ -166,17 +196,36 @@ export function Review({ project, source, onLeave }: Props) {
     setDraft((current) => current && { ...current, mark })
   }
 
-  const confirm = () => {
-    if (!draft?.mark || !draft.located) return
-    const { text, source, areas } = draft.located
-    const { page, offset } = draft.selected
-    const fresh = { id: newId(), mark: draft.mark, comment: '', highlightDeleted: false }
+  // What has been chosen for the selection happens once its place in the source is known.
+  useEffect(() => {
+    if (!draft?.located) return
+    if (draft.edit) startEditing(draft.located)
+    else if (draft.mark) addHighlight(draft.selected, draft.mark, draft.located)
+  }, [draft])
+
+  const startEditing = ({ text, source }: LocateResponse) => {
+    cancelDraft() // before the editor gets the cursor
+    showFile(source.file)
+    setSpot({ projectId, source, text, focus: true })
+    if (mode === 'feedback') changeLayout({ mode: 'source' })
+  }
+
+  const addHighlight = ({ page, offset }: Selected, chosen: Mark, { text, source, areas }: LocateResponse) => {
+    const fresh = { id: newId(), mark: chosen, comment: '', highlightDeleted: false }
     const { id, mark, comment, highlightDeleted } = retarget ?? fresh
     put({ id, mark, comment, highlightDeleted, text, source, anchor: { page, offset, areas } })
     setActiveFile(source.file)
     setActiveId(id)
     setRetargetId('')
+    if (mode === 'source') changeLayout({ mode: 'feedback' })
     cancelDraft()
+  }
+
+  const changeMode = (next: Mode) => {
+    const active = feedbacks.find((f) => f.id === activeId)
+    if (active && mode === 'feedback') showSource(active)
+    if (next === 'both' && mode === 'both') changeLayout({ top: layout.top === 'feedback' ? 'source' : 'feedback' })
+    else changeLayout({ mode: next })
   }
 
   const remove = ({ id }: Feedback) => {
@@ -272,7 +321,11 @@ export function Review({ project, source, onLeave }: Props) {
   const recompile = () => {
     setBuilding('compiling')
     setProblem('')
-    folder!.compile(version!, setBuilding).then(setNext, (error) => {
+    const compile = async () => {
+      await settle() // what has just been typed belongs in it
+      return folder!.compile(version!, setBuilding)
+    }
+    compile().then(setNext, (error) => {
       setProblem(`컴파일하지 못해 이전 PDF를 그대로 보여 줍니다.\n${describe(error)}`)
       setBuilding(null)
     })
@@ -310,23 +363,35 @@ export function Review({ project, source, onLeave }: Props) {
   }, [switching])
 
   const visibleFiles = useMemo(() => {
-    const listed = files.filter((f) => f.printed || feedbacks.some((feedback) => feedback.source.file === f.path))
+    // Files that print nothing, such as macros, are only of interest for editing.
+    const listed = files.filter((f) => mode !== 'feedback' || f.printed || feedbacks.some(({ source }) => source.file === f.path))
     // Feedback stays within reach when its file is gone from the paper.
     const gone = new Set(feedbacks.map((f) => f.source.file).filter((path) => !files.some((f) => f.path === path)))
     return [...listed, ...[...gone].map((path) => ({ path, printed: false }))]
-  }, [files, feedbacks])
+  }, [files, feedbacks, mode])
   const shownFile = visibleFiles.some((f) => f.path === activeFile) ? activeFile : (visibleFiles[0]?.path ?? '')
 
   return (
     <div
       className="review"
-      style={colorVariables(legend.colors)}
-      inert={switching}
+      style={{ ...colorVariables(legend.colors), ...(layout.width && { '--left': `${layout.width}px` }) } as CSSProperties}
       onFocus={(event) => setTyping(event.target instanceof HTMLTextAreaElement)}
       onBlur={() => setTyping(false)}
     >
       <div className="top">
         <header>
+          <button
+            className="toggle-files"
+            aria-pressed={layout.files}
+            aria-label="파일 목록"
+            title={layout.files ? '파일 목록 숨기기' : '파일 목록 보이기'}
+            onClick={() => changeLayout({ files: !layout.files })}
+          >
+            <svg viewBox="0 0 18 14" width="18" height="14" aria-hidden="true">
+              <rect x="0.75" y="0.75" width="16.5" height="12.5" rx="2.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M6.5 1v12" stroke="currentColor" strokeWidth="1.5" />
+            </svg>
+          </button>
           <h1>{project.name}</h1>
           {version && <small title={new Date(version.compiledAt).toLocaleString('ko-KR')}>버전 {version.number}</small>}
           <span className="save-state" data-state={saveState} role="status">
@@ -357,48 +422,90 @@ export function Review({ project, source, onLeave }: Props) {
         )}
       </div>
 
-      <FeedbackPanel
-        files={visibleFiles}
-        feedbacks={feedbacks}
-        labels={labels}
-        activeFile={shownFile}
-        activeId={activeId}
-        retargetId={retargetId}
-        onFile={showFile}
-        onOpen={(feedback) => {
-          setActiveId(feedback.id)
-          reveal(feedback)
-        }}
-        onComment={(feedback, comment) => put({ ...feedback, comment }, TYPING_PAUSE)}
-        onDeleteHighlight={(feedback) => {
-          put({ ...feedback, highlightDeleted: true })
-          if (feedback.id === retargetId) setRetargetId('')
-        }}
-        onRetarget={(feedback) => {
-          cancelDraft()
-          setActiveId(feedback.id)
-          setRetargetId(feedback.id === retargetId ? '' : feedback.id)
-          reveal(feedback)
-        }}
-        onDelete={remove}
+      <div className="panel" data-files={layout.files}>
+        <FileList files={visibleFiles} feedbacks={feedbacks} activeFile={shownFile} pinned={layout.files} onFile={showFile} />
+        <div className="work">
+          {folder && (
+            <div className="modes" role="group" aria-label="왼쪽 화면">
+              {MODES.map(({ mode: value, name }) => (
+                <button
+                  key={value}
+                  aria-pressed={mode === value}
+                  title={value === 'both' ? '한 번 더 누르면 위아래가 바뀝니다' : undefined}
+                  onClick={() => changeMode(value)}
+                >
+                  {name}
+                  {value === 'both' && mode === 'both' && ' ⇅'}
+                </button>
+              ))}
+            </div>
+          )}
+          <div
+            className="stack"
+            data-mode={mode}
+            data-top={layout.top}
+            style={{ '--split': `${layout.split * 100}%` } as CSSProperties}
+          >
+            <FeedbackPanel
+              files={visibleFiles}
+              feedbacks={feedbacks}
+              labels={labels}
+              activeFile={shownFile}
+              activeId={activeId}
+              retargetId={retargetId}
+              hidden={mode === 'source'}
+              inert={switching}
+              onOpen={(feedback) => {
+                setActiveId(feedback.id)
+                reveal(feedback)
+                showSource(feedback)
+              }}
+              onComment={(feedback, comment) => put({ ...feedback, comment }, TYPING_PAUSE)}
+              onDeleteHighlight={(feedback) => {
+                put({ ...feedback, highlightDeleted: true })
+                if (feedback.id === retargetId) setRetargetId('')
+              }}
+              onRetarget={(feedback) => {
+                cancelDraft()
+                setActiveId(feedback.id)
+                setRetargetId(feedback.id === retargetId ? '' : feedback.id)
+                reveal(feedback)
+              }}
+              onDelete={remove}
+            />
+            {mode === 'both' && (
+              <Divider
+                orientation="horizontal"
+                label="위아래 크기"
+                onMove={(y, height) => changeLayout({ split: clamp(y / height, MIN_SHARE, 1 - MIN_SHARE) })}
+              />
+            )}
+            {folder && <TexEditor folder={folder} path={shownFile} spot={spot} hidden={mode === 'feedback'} save={save} />}
+          </div>
+        </div>
+      </div>
+
+      <Divider
+        orientation="vertical"
+        label="왼쪽 화면 크기"
+        onMove={(x, width) => changeLayout({ width: clamp(x, MIN_LEFT, width - MIN_PAPER) })}
       />
 
-      <section className="paper" aria-label="논문 PDF">
+      <section className="paper" aria-label="논문 PDF" inert={switching}>
         <div className="pages" ref={container}>
           <div className="pdfViewer" />
           {draft && (
             <SelectionMenu
+              key={draft.selected.page + ':' + draft.selected.offset}
               place={(page, rect) => viewer.current?.place(page, rect) ?? null}
               container={container}
               areas={draft.selected.lines}
-              mark={draft.mark}
               labels={labels}
-              fixedMark={!!retarget}
-              ready={!!draft.mark && !!draft.located}
+              canEdit={!!folder}
+              waiting={!!draft.mark || draft.edit}
               error={draft.error}
+              onEdit={() => setDraft((current) => current && { ...current, edit: true })}
               onMark={chooseMark}
-              onCancel={cancelDraft}
-              onConfirm={confirm}
             />
           )}
         </div>

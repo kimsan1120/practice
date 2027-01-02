@@ -63,6 +63,12 @@ app.use('/api/projects/:id', (req, res, next) => {
 
 app.get('/api/projects/:id/pdf', (req, res) => res.sendFile(store.pdfPath(req.params.id), { dotfiles: 'allow' }))
 
+app.get('/api/projects/:id/source', (req, res) => {
+  const source = store.paper(req.params.id).source(String(req.query.file))
+  if (source === undefined) res.status(404).json({ error: 'TEX 파일을 찾을 수 없습니다.' })
+  else res.set('X-Content-Type-Options', 'nosniff').type('text/plain').send(source)
+})
+
 app.post('/api/projects/:id/locate', (req, res) => {
   const lines = parseSelection(req.body)
   if (lines) res.json(store.paper(req.params.id).locate(lines))

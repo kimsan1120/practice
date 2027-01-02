@@ -3,6 +3,33 @@ import { displayName, feedbacksOf, lineRange, markLabel } from '../shared/feedba
 import type { Feedback, Labels, TexFile } from '../shared/types.ts'
 import { ConfirmButton } from './ConfirmButton.tsx'
 
+interface FileListProps {
+  files: TexFile[]
+  feedbacks: Feedback[]
+  activeFile: string
+  /** If not, the list is only an edge until the pointer gets there. */
+  pinned: boolean
+  onFile: (path: string) => void
+}
+
+export function FileList({ files, feedbacks, activeFile, pinned, onFile }: FileListProps) {
+  return (
+    <div className="files" data-pinned={pinned}>
+      <nav aria-label="TEX 파일">
+        {files.map(({ path }) => {
+          const count = feedbacksOf(path, feedbacks).length
+          return (
+            <button key={path} title={path} aria-current={path === activeFile} onClick={() => onFile(path)}>
+              <span>{displayName(path, files)}</span>
+              {count > 0 && <small>{count}</small>}
+            </button>
+          )
+        })}
+      </nav>
+    </div>
+  )
+}
+
 interface Props {
   files: TexFile[]
   feedbacks: Feedback[]
@@ -10,7 +37,9 @@ interface Props {
   activeFile: string
   activeId: string
   retargetId: string
-  onFile: (path: string) => void
+  hidden: boolean
+  /** Shown but not usable, while the feedback is being moved to a new PDF. */
+  inert: boolean
   onOpen: (feedback: Feedback) => void
   onComment: (feedback: Feedback, comment: string) => void
   onDeleteHighlight: (feedback: Feedback) => void
@@ -18,55 +47,43 @@ interface Props {
   onDelete: (feedback: Feedback) => void
 }
 
-export function FeedbackPanel({ files, feedbacks, labels, activeFile, activeId, ...actions }: Props) {
+/** The feedback on one TEX file. */
+export function FeedbackPanel({ files, feedbacks, labels, activeFile, activeId, hidden, inert, ...actions }: Props) {
   const all = feedbacksOf(activeFile, feedbacks)
   const items = all.filter((f) => !f.outdated)
   const outdated = all.filter((f) => f.outdated)
   return (
-    <section className="panel" aria-label="피드백">
-      <nav aria-label="TEX 파일">
-        {files.map(({ path }) => {
-          const count = feedbacksOf(path, feedbacks).length
-          return (
-            <button key={path} title={path} aria-current={path === activeFile} onClick={() => actions.onFile(path)}>
-              <span>{displayName(path, files)}</span>
-              {count > 0 && <small>{count}</small>}
-            </button>
-          )
-        })}
-      </nav>
-      <div className="cards" key={activeFile}>
-        <h2>{displayName(activeFile, files)}</h2>
-        {items.map((feedback, i) => (
-          <Card
-            key={feedback.id}
-            feedback={feedback}
-            title={`피드백 ${i + 1}`}
-            type={markLabel(feedback.mark, labels)}
-            active={feedback.id === activeId}
-            retargeting={feedback.id === actions.retargetId}
-            {...actions}
-          />
-        ))}
-        {!items.length && <p className="empty">PDF에서 문장을 드래그하면 이 파일의 피드백이 여기에 쌓입니다.</p>}
-        {outdated.length > 0 && (
-          <div className="outdated">
-            <h2>이전 버전 피드백</h2>
-            <p>문장이 바뀌어 feedback.md에서 빠졌습니다. 잘 고쳐졌으면 삭제하고, 더 고칠 곳이 있으면 범위를 다시 지정하세요.</p>
-          </div>
-        )}
-        {outdated.map((feedback) => (
-          <Card
-            key={feedback.id}
-            feedback={feedback}
-            title="이전 피드백"
-            type={markLabel(feedback.mark, labels)}
-            active={feedback.id === activeId}
-            retargeting={feedback.id === actions.retargetId}
-            {...actions}
-          />
-        ))}
-      </div>
+    <section className="cards" key={activeFile} aria-label="피드백" hidden={hidden} inert={inert}>
+      <h2>{displayName(activeFile, files)}</h2>
+      {items.map((feedback, i) => (
+        <Card
+          key={feedback.id}
+          feedback={feedback}
+          title={`피드백 ${i + 1}`}
+          type={markLabel(feedback.mark, labels)}
+          active={feedback.id === activeId}
+          retargeting={feedback.id === actions.retargetId}
+          {...actions}
+        />
+      ))}
+      {!items.length && <p className="empty">PDF에서 문장을 드래그하면 이 파일의 피드백이 여기에 쌓입니다.</p>}
+      {outdated.length > 0 && (
+        <div className="outdated">
+          <h2>이전 버전 피드백</h2>
+          <p>문장이 바뀌어 feedback.md에서 빠졌습니다. 잘 고쳐졌으면 삭제하고, 더 고칠 곳이 있으면 범위를 다시 지정하세요.</p>
+        </div>
+      )}
+      {outdated.map((feedback) => (
+        <Card
+          key={feedback.id}
+          feedback={feedback}
+          title="이전 피드백"
+          type={markLabel(feedback.mark, labels)}
+          active={feedback.id === activeId}
+          retargeting={feedback.id === actions.retargetId}
+          {...actions}
+        />
+      ))}
     </section>
   )
 }

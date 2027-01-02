@@ -1,7 +1,7 @@
 import type { Heading, LocateResponse, PageRects, PrintedLine, Source, TexFile } from '../shared/types.ts'
 import { condense } from '../shared/text.ts'
 import { marksUnder, type SyncTex } from './synctex.ts'
-import { findInSource, findSections, indexSource, joinLines, stripComments, type SourceIndex } from './tex.ts'
+import { findInSource, findSections, indexSource, joinLines, stripComments, type SourceIndex } from '../shared/tex.ts'
 
 interface Hit {
   file: string
@@ -65,6 +65,11 @@ export class Paper {
       }
     }
     return headings
+  }
+
+  /** A TEX file as it was compiled. */
+  source(file: string): string | undefined {
+    return this.sources.get(file)
   }
 
   locate(selected: PrintedLine[]): LocateResponse {

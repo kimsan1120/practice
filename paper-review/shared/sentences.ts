@@ -28,7 +28,8 @@ export function findAgain(text: string, wordings: string[], context?: Context): 
       continue
     }
     const inPlace = range[0] >= place[0] && range[1] <= place[1]
-    const surrounded = before >= MIN_AGREEMENT && after >= MIN_AGREEMENT
+    // A copy of the whole paragraph has the same neighbours too, but what is around the old place agrees for longer.
+    const surrounded = before >= MIN_AGREEMENT && after >= MIN_AGREEMENT && before + after > agreement(text, place, context!)
     // The same words elsewhere are another sentence, unless nothing at all is left in the old place.
     const moved = place[0] === place[1] && only && wording.length >= CLUE
     if (inPlace || surrounded || moved) return range
@@ -36,13 +37,23 @@ export function findAgain(text: string, wordings: string[], context?: Context): 
   return place
 }
 
+/** How many characters right before and right after a place are the same as they were around the sentence. */
+const around = (text: string, [start, end]: [number, number], context: Context) => ({
+  before: commonEnd(text.slice(Math.max(start - REACH, 0), start), context.before),
+  after: commonStart(text.slice(end, end + REACH), context.after),
+})
+
+function agreement(text: string, place: [number, number], context: Context): number {
+  const { before, after } = around(text, place, context)
+  return before + after
+}
+
 /** Where the wording stands in the surroundings most like the ones it had, and how many characters of them agree. */
 function bestMatch(text: string, wording: string, context: Context = { before: '', after: '' }) {
   let best: { range: [number, number]; before: number; after: number; only: boolean } | null = null
   for (let at = text.indexOf(wording); at >= 0; at = text.indexOf(wording, at + 1)) {
     const end = at + wording.length
-    const before = commonEnd(text.slice(Math.max(at - REACH, 0), at), context.before)
-    const after = commonStart(text.slice(end, end + REACH), context.after)
+    const { before, after } = around(text, [at, end], context)
     if (best) best.only = false
     if (!best || before + after > best.before + best.after) best = { range: [at, end], before, after, only: !best }
   }

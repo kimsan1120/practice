@@ -1,7 +1,8 @@
 /** Helpers for reading TEX source as text. */
-import { condense } from '../shared/text.ts'
+import { condense } from './text.ts'
 
 const COMMENT = /(?<!\\)((?:\\\\)*)%.*$/
+const COMMENTS = new RegExp(COMMENT, 'gm')
 
 export const stripComments = (tex: string) =>
   tex
@@ -15,7 +16,10 @@ const SILENT =
 const COMMAND = /\\(?:[a-zA-Z@]+\*?|.)/g
 
 export interface SourceIndex {
+  /** What the source prints, condensed. */
   text: string
+  /** Where in the source each character of `text` comes from. */
+  offsets: number[]
   /** Line number (from 1) of each character in `text`. */
   lines: number[]
 }
@@ -24,15 +28,27 @@ export function indexSource(tex: string): SourceIndex {
   const blank = (match: string) => match.replace(/[^\n]/g, ' ')
   // \'e and \"{o} print one accented letter: keep the letter, drop the accent.
   const accents = /\\['"`^~=.](?=[a-zA-Z{])/g
-  const visible = stripComments(tex).replace(SILENT, blank).replace(accents, blank).replace(COMMAND, blank)
+  const visible = tex
+    .replace(COMMENTS, (comment, backslashes: string) => backslashes + blank(comment.slice(backslashes.length)))
+    .replace(SILENT, blank)
+    .replace(accents, blank)
+    .replace(COMMAND, blank)
   let text = ''
+  let line = 1
+  const offsets: number[] = []
   const lines: number[] = []
-  visible.split('\n').forEach((row, i) => {
-    const condensed = condense(row)
-    text += condensed
-    for (let n = 0; n < condensed.length; n++) lines.push(i + 1)
-  })
-  return { text, lines }
+  // Hangul that is stored in parts, as macOS likes to do, only makes sense as a whole.
+  for (const { 0: part, index } of visible.matchAll(/[\u1100-\u11ff]+|./gsu)) {
+    if (part === '\n') line++
+    for (const character of /^[a-z0-9 ]$/.test(part) ? part.trim() : condense(part)) {
+      text += character
+      for (let n = 0; n < character.length; n++) {
+        offsets.push(index)
+        lines.push(line)
+      }
+    }
+  }
+  return { text, offsets, lines }
 }
 
 /** Line ranges where `needle` (condensed) occurs. */

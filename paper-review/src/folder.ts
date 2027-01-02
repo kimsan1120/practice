@@ -61,6 +61,8 @@ export class PaperFolder {
   private savedText: string | null = null
   private accepted: string | null = null
   private feedbackText: string | null = null
+  /** Where the source files were found last. */
+  private handles = new Map<string, FileSystemFileHandle>()
   private readonly hashes = new Map<string, { size: number; modified: number; hash: string }>()
   private queue: Promise<unknown> = Promise.resolve()
 
@@ -161,9 +163,7 @@ export class PaperFolder {
 
   private async write(name: string, text: string) {
     const folder = await this.handle.getDirectoryHandle(REVIEW_FOLDER, { create: true })
-    const stream = await (await folder.getFileHandle(name, { create: true })).createWritable()
-    await stream.write(text)
-    await stream.close() // only now does the new content take the place of the old
+    await replace(await folder.getFileHandle(name, { create: true }), text)
   }
 
   // ---------- The paper ----------
@@ -202,10 +202,40 @@ export class PaperFolder {
     return build ? { project: await getProject(build.id), version: { ...version, build: build.id } } : null
   }
 
+  /** A TEX file as it is in the folder now. Line ends are always plain here, whatever the file uses. */
+  readSource = (path: string) => this.inTurn(async () => (await this.readTex(path)).text)
+
+  /** Changes a TEX file from one text to another. Returns false, and writes nothing, if it is not the first one any more. */
+  writeSource = (path: string, from: string, to: string) =>
+    this.inTurn(async () => {
+      const { handle, text, mark, lineEnd } = await this.readTex(path)
+      if (text !== from) return false
+      await replace(handle, mark + to.replaceAll('\n', lineEnd))
+      return true
+    })
+
+  private async readTex(path: string) {
+    if (!this.handles.has(path)) await this.scan()
+    const handle = this.handles.get(path)
+    if (!handle) throw new FolderError('논문 폴더에서 이 파일을 찾을 수 없습니다.')
+    let text: string
+    try {
+      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await (await handle.getFile()).arrayBuffer())
+    } catch (error) {
+      if (error instanceof TypeError) throw new FolderError('UTF-8로 저장된 파일이 아니어서 여기에서 수정할 수 없습니다.')
+      throw error
+    }
+    const mark = text.startsWith('\ufeff') ? '\ufeff' : ''
+    const lineEnd = /\r?\n/.exec(text)?.[0] ?? '\n'
+    return { handle, text: text.slice(mark.length).replaceAll('\r\n', '\n'), mark, lineEnd }
+  }
+
   private async scan(): Promise<Map<string, SourceFile>> {
     const files: [string, File][] = []
     let size = 0
+    const handles = new Map<string, FileSystemFileHandle>()
     for await (const [path, handle] of walk(this.handle)) {
+      handles.set(path, handle)
       const file = await handle.getFile()
       size += file.size
       if (files.push([path, file]) > MAX_FILES || size > MAX_BYTES) {
@@ -215,6 +245,7 @@ export class PaperFolder {
     if (!files.some(([path]) => /\.tex$/i.test(path))) {
       throw new FolderError('이 폴더에는 TEX 파일이 없습니다. 압축을 푼 논문 폴더를 선택해 주세요.')
     }
+    this.handles = handles
     const sources = new Map<string, SourceFile>()
     for (const [path, file] of files.sort(([a], [b]) => (a < b ? -1 : 1))) {
       let known = this.hashes.get(path)
@@ -235,6 +266,12 @@ async function* walk(folder: FileSystemDirectoryHandle, prefix = ''): AsyncGener
     if (handle.kind === 'directory') yield* walk(handle as FileSystemDirectoryHandle, `${path}/`)
     else yield [path, handle as FileSystemFileHandle]
   }
+}
+
+async function replace(handle: FileSystemFileHandle, text: string) {
+  const stream = await handle.createWritable()
+  await stream.write(text)
+  await stream.close() // only now does the new content take the place of the old
 }
 
 const bytes = async (file: File) => new Uint8Array(await file.arrayBuffer())

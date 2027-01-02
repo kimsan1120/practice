@@ -52,6 +52,10 @@ export const compileProject = async (id: string): Promise<Project> =>
 export const locate = async (id: string, lines: PrintedLine[]): Promise<LocateResponse> =>
   (await request(`projects/${id}/locate`, json('POST', lines))).json()
 
+/** A TEX file as it was compiled. */
+export const getSource = async (id: string, file: string): Promise<string> =>
+  (await request(`projects/${id}/source?${new URLSearchParams({ file })}`)).text()
+
 // With `keepalive` a request outlives the page, for saves made while the tab is closing.
 
 export const saveLegend = async (id: string, { labels, colors }: Legend, keepalive = false) =>

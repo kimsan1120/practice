@@ -12,6 +12,7 @@ class Autosave {
   private readonly pending = new Map<string, Send>()
   private sending: [string, Send] | null = null
   private timer = 0
+  private waiting: { resolve: () => void; reject: (error: unknown) => void }[] = []
 
   constructor(private readonly report: (state: SaveState) => void) {}
 
@@ -21,6 +22,14 @@ class Autosave {
     this.report('saving')
     this.schedule(delay)
   }
+
+  /** Sends what is waiting without a pause. Resolves when everything has arrived. */
+  settle = () =>
+    new Promise<void>((resolve, reject) => {
+      if (!this.pending.size && !this.sending) return resolve()
+      this.waiting.push({ resolve, reject })
+      this.schedule(0)
+    })
 
   /** The page is going away: send everything that is not confirmed yet, without waiting. */
   flush = () => {
@@ -40,16 +49,18 @@ class Autosave {
       this.sending = [key, send]
       try {
         await send(false)
-      } catch {
+      } catch (error) {
         if (!this.pending.has(key)) this.pending.set(key, send)
         this.sending = null
         this.report('error')
+        for (const { reject } of this.waiting.splice(0)) reject(error)
         this.schedule(RETRY_DELAY)
         return
       }
       this.sending = null
     }
     this.report('saved')
+    for (const { resolve } of this.waiting.splice(0)) resolve()
   }
 }
 
@@ -66,5 +77,5 @@ export function useAutosave() {
       document.removeEventListener('visibilitychange', onHide)
     }
   }, [autosave])
-  return { saveState: state, save: autosave.save }
+  return { saveState: state, save: autosave.save, settle: autosave.settle }
 }
